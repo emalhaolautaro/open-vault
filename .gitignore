@@ -1,7 +1,5 @@
-node_modules/
+/target
+**/*.rs.bk
 .env
-dist/
-release/
-build/
-app_data/
-glass-cinema-cache/
+*.log
+.DS_Store
