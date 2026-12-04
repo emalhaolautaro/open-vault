@@ -34,6 +34,8 @@ pub struct Movie {
     pub primary_rgb: [u8; 3],
     pub poster_url: Option<String>,
     pub backdrop_url: Option<String>,
+    #[serde(default)]
+    pub logo_url: Option<String>,
     pub sources: Vec<TorrentSource>,
 }
 

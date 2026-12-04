@@ -1,68 +1,74 @@
-# Roadmap & TODO — Reescritura en Rust + Iced
+# Roadmap & TODO — ØPΞN VΛULT (Rust + Iced)
 
-> Reescritura completa desde cero en **Rust + Iced** (sin Electron, sin JS/TS), con rediseño visual previo en **OpenPencil**.
-
----
-
-## Fase 0 — Identidad, Diseño y Planificación
-- [x] **Definir nuevo nombre e identidad:** **ØPΞN VΛULT** (`open-vault`), paleta `#0B0B0F` (negro azulado dominante) + `#1A0F2E` (violeta profundo en superficies) + `#8A2BE2` (violeta eléctrico solo en acentos/botones/indicadores/logo) + `#A0A0B8` (gris lavanda).
-- [x] **Definir paleta de colores y tokens visuales** (`#0D0E12` base / `#13151B` canvas / `#1B1E27` cards / `#F59E0B` ámbar / `#E6E8EE`–`#9CA3B2` plata).
-- [x] **Diseñar pantallas en OpenPencil ([app.op](design/app.op)):**
-  - [x] **Home:** Sidebar fija colapsable (`Inicio`, `Búsqueda` · `Estantería VHS`, `Seguir viendo`, `Descargas` · `Ajustes`) + Hero banner + filas horizontales (*Seguir viendo*, *Tendencias*).
-  - [x] **Búsqueda:** Buscador por título/director/año + filtros (género, orden, calidad, año) + chips rápidos + grilla de posters `2:3`.
-  - [x] **Detalle de película:** Backdrop, poster, sinopsis, metadatos, selector de calidad torrent (`720p / 1080p / 2160p` + seeds), subtítulos detectados y botones (`Reproducir`, `Descargar offline`, `♥ Guardar en estantería`).
-  - [x] **Estantería VHS (Favoritos):** Vista de ancho completo con lomos VHS procedurales; al pasar/seleccionar una cinta, sobresale y gira mostrando la portada original `2:3` + barra inferior de detalle y reproducción rápida.
-  - [x] **Seguir viendo:** Historial con barra de progreso, última película destacada y reanudación rápida.
-  - [x] **Descargas:** Descargas activas (progreso, velocidad, peers, pausar/cancelar) y completadas listas para reproducción offline + indicador de disco.
-  - [x] **Reproductor:** Video fullscreen, barra de progreso + buffer, volumen, popover de subtítulos (auto + cargar `.srt`) y controles overlay.
-  - [x] **Ajustes:** Configuración en UI de proveedores de datos (URLs de catálogo/torrents, subtítulos y TMDB API Key + probar conexión), reproducción/subtítulos y carpeta de descargas/caché.
-- [x] **Cerrar alcance del MVP:** Chromecast queda para **v2**; **DLNA descartado**.
+> Ground-up rewrite in **Rust + Iced 0.14** (no Electron, no JS/TS), built with trait-based Dependency Injection and cross-platform support (**Linux, Windows, macOS**).
 
 ---
 
-## Fase 1 — Spikes Técnicos y Arquitectura Rust
-- [x] **Inicializar workspace de Cargo** separado en crates:
-  - `crates/core` (`kino-core`: modelos, config persistente, y próximos servicios API/torrents/subtítulos)
-  - `crates/app` (`kino-app`: shell navegable en **Iced 0.14** con paleta aprobada y sidebar colapsable)
-- [ ] **Spike de Reproductor de Video en Rust + Iced:**
-  - Evaluar y validar `libmpv` vs `gstreamer` / `iced_video_player` en Linux (soporte MKV, H.264/H.265, pistas de audio y subtítulos SRT/ASS sin tirones).
-- [ ] **Spike de Streaming Torrent:**
-  - Validar `librqbit` (u otra alternativa en Rust) con descarga secuencial y reproducción instantánea con seek.
-- [ ] **Spike de Lomos VHS Procedurales (bajo consumo):**
-  - Investigar generación 100% liviana y cacheada en disco: extracción rápida de 2 colores dominantes del poster (downscale ~32×32 px en <1 ms) + logo oficial de TMDB (`/movie/{id}/images`, PNG transparente rotado 90°) o fallback tipográfico + badges de año/calidad.
+## Phase 0 — Identity, Cleanup & Design
+- [x] **Remove legacy Electron/JS codebase** while preserving full Git history.
+- [x] **Define identity & palette:** **ØPΞN VΛULT** (`open-vault`) — dominant blue-black (`#0B0B0F`), deep violet surfaces (`#1A0F2E`), electric violet accents (`#8A2BE2`), and lavender-gray secondary text (`#A0A0B8`).
+- [x] **Design core screens in OpenPencil** ([design/app.op](design/app.op)).
+- [x] **Scope decisions:** Chromecast deferred to **v2**; **DLNA dropped**.
 
 ---
 
-## Fase 2 — Core de Servicios en Rust (sin UI)
-- [ ] **Catálogo y Búsqueda (YTS API):** cliente HTTP async (`reqwest`), búsqueda, paginación, filtros por género y orden.
-- [ ] **Enriquecimiento de Metadatos (TMDB API):** consulta por `imdb_id` (`es-AR`), descarga de backdrops/posters/logos y caché local en disco.
-- [ ] **Motor de Torrents y Descargas Offline:**
-  - Streaming instantáneo desde magnet link.
-  - Descarga completa con progreso en tiempo real, cancelación, borrado y reproducción local offline.
-- [ ] **Motor de Subtítulos:**
-  - Búsqueda por `imdb_id` (priorizando español), descarga y descompresión de `.zip` → `.srt`.
-  - Detección y normalización de encoding (`UTF-8`, `ISO-8859-1`, `Windows-1252`).
-  - Carga de subtítulos locales (archivo / drag & drop).
-- [ ] **Persistencia Local:**
-  - Almacenamiento local (SQLite o JSON estructurado) para: Favoritos, Ver más tarde, Historial / *Seguir viendo* (timestamp), Descargas, Caché de metadatos y Ajustes de usuario.
-- [ ] *(v2)* **Chromecast:** descubrimiento y envío por Chromecast con servidor HTTP local de video y subtítulos VTT. *(DLNA descartado.)*
+## Phase 1 — Cargo Workspace, Modular Architecture & Base UI
+- [x] **Cargo workspace** (`crates/core` + `crates/app`) with `#![forbid(unsafe_code)]` and `clippy::unwrap_used = "warn"`.
+- [x] **Dependency Injection (`crates/core`):** `CatalogProvider`, `LibraryStore`, `DownloadService`, `SubtitleProvider` traits + `AppServices` container with mock implementations and integration tests.
+- [x] **Native SVG icons (`iced` `svg` feature):** Lucide MIT SVGs in `crates/app/assets/lucide/` embedded via `include_bytes!` with dynamic palette tinting.
+- [x] **Full Iced 0.14 UI:**
+  - [x] Borderless collapsible sidebar with **ØPΞN VΛULT** wordmark.
+  - [x] **Home:** full-bleed Hero with floating pill search bar, *Continue Watching*, *Trending*, and *Top Rated* rails.
+  - [x] **Search:** live search + `pick_list` filters (all **19 official TMDB genres**, sort order, quality) + pagination (*Load more*).
+  - [x] **Detail:** full-bleed banner with clean `2:3` poster, synopsis, actions anchored bottom-left over dark scrim, torrent quality selector, and subtitles panel.
+  - [x] **VHS Shelf (Favorites):** horizontal scrollable shelf displaying clean original cover art when pulled out and title-only spines tinted from poster colors.
+  - [x] **Continue Watching** & **Downloads:** complete responsive views.
+  - [x] **Player UI:** fullscreen dark cinema layout with playback controls, buffer/progress scrubber, and subtitle popover.
+  - [x] **Settings:** in-app configuration (no `.env`) + live *Test connection* button.
+  - [x] **True Fullscreen** (`F11` shortcut + player button) and responsive half-screen layouts.
+  - [x] **Unified loading screens** (Home and Detail skeletons preventing piecemeal pop-in).
+  - [x] **Modular refactor:** every source file under `crates/*/src/` strictly under 200 lines.
 
 ---
 
-## Fase 3 — Interfaz en Iced
-- [ ] **Sistema de tema y componentes base:** colores sólidos, tipografía, botones, inputs, cards, modales y toasts replicando el `.op` de OpenPencil.
-- [ ] **Shell principal:** sidebar fija izquierda con navegación + área de contenido con transiciones limpias.
-- [ ] **Vista Home:** Hero banner + filas horizontales + estado de carga (skeletons).
-- [ ] **Vista Descubrir:** buscador con debounce, filtros y grilla responsive con caché de imágenes.
-- [ ] **Vista / Panel de Detalle:** selector de calidad con indicador de seeds y acciones.
-- [ ] **Vista Mi Biblioteca (Estantería VHS):** renderizado liviano de lomos cacheados + interacción al pasar/seleccionar un VHS.
-- [ ] **Vista Descargas:** progreso en vivo y reproducción offline.
-- [ ] **Reproductor integrado:** controles overlay auto-ocultables, barra con buffer, menú de subtítulos y atajos de teclado.
-- [ ] **Vista Ajustes:** persistencia de preferencias sin reiniciar la app.
+## Phase 2 — Live Data, Bounded Memory & Cross-Platform Persistence
+- [x] **TMDB primary catalog (`es-AR`):** trending, top rated, search, discover by genre/sort, and on-demand full details (`director`, runtime, `imdb_id`).
+- [x] **Torrent source lookup by `imdb_id`:** configurable YTS mirror provider (`https://movies-api.accel.li/api/v2`).
+- [x] **Memory & ephemeral session management ("close the app and it's gone"):**
+  - [x] `SessionDir` in the OS temp folder with automatic `Drop` cleanup and startup orphan cleanup.
+  - [x] Bounded in-memory `ImageCache` + persistent cache only for VHS favorites + fast 32×32 dominant palette extractor.
+- [x] **Local persistence & secrets:**
+  - [x] `JsonLibraryStore` (`library.json` for VHS Shelf and *Continue Watching*, cleaning up VHS cached assets on unfavorite).
+  - [x] `SecretStore` trait + `FileSecretStore` (`secrets.json` separated from `config.json`, `0600` on Unix).
+- [x] **Automated test suite (`crates/core`):** 17/17 tests passing, 0 Clippy warnings, 0 `cargo audit` vulnerabilities.
 
 ---
 
-## Fase 4 — Pulido y Empaquetado
-- [ ] **Optimización de memoria y caché** (límite de caché de imágenes/posters y limpieza de temporales de streaming).
-- [ ] **Manejo robusto de errores** (sin conexión, torrent sin seeds, API caída, subtítulos no disponibles).
-- [ ] **Empaquetado Linux** (binario release optimizado + `.deb` / AppImage).
+## Phase 3 — Streaming, Downloads, Offline Playback & Native Player
+- [ ] **Instant torrent streaming (`librqbit`):**
+  - [ ] Sequential piece downloading from magnet/infohash into `SessionDir` (ephemeral, wiped on exit).
+  - [ ] Local HTTP server with `Range`/seek support and live speed/peer telemetry.
+- [ ] **Persistent downloads & Offline viewing:**
+  - [ ] Full movie downloads into `<downloads_dir>/<movie_id>/` with live progress, speed, ETA, pause/resume, and cancel.
+  - [ ] Trash action deletes both the registry entry and the full movie directory on disk (`remove_dir_all`) immediately freeing disk space.
+  - [ ] **Offline viewing:** play downloaded movies directly from disk with no internet connection (including locally saved subtitles).
+- [ ] **Native video player (`libmpv`):**
+  - [ ] Spike and integrate `libmpv` (MKV, H.264/H.265, audio tracks, and SRT/ASS subtitle rendering).
+  - [ ] Wire `views/player.rs` controls (play/pause, seek, volume, live progress, automatic *Continue Watching* persistence).
+- [ ] **Subtitle engine:**
+  - [ ] Automatic search & download by `imdb_id`, `.zip` → `.srt` extraction, and encoding normalization (`UTF-8` / `ISO-8859-1` / `Windows-1252`).
+  - [ ] Local `.srt` loading (file picker / drag & drop).
+
+---
+
+## Phase 4 — Polish, Custom Identity & Packaging
+- [ ] **Full player keyboard shortcuts** (`Space`, `←/→`, `↑/↓` volume, `M` mute, `F`/`F11`, `Esc`).
+- [ ] **Custom-designed SVG icon set** replacing Lucide.
+- [ ] **Native OS keyring (`KeyringSecretStore`)** for Linux, Windows, and macOS (ready for paid providers).
+- [ ] **Additional stream providers** (Stremio-compatible addon protocol / Prowlarr / paid providers behind the same trait).
+- [ ] **Cross-platform packaging:** `.deb` / AppImage (Linux), Windows installer, and macOS bundle.
+
+---
+
+## v2 — Future Extensions
+- [ ] **Chromecast:** LAN discovery and video + WebVTT subtitle casting with remote playback controls. *(DLNA dropped.)*

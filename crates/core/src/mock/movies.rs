@@ -48,6 +48,7 @@ fn mk_movie(
         primary_rgb,
         poster_url: None,
         backdrop_url: None,
+        logo_url: None,
         sources,
     }
 }

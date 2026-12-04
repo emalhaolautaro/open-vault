@@ -1,6 +1,6 @@
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
-use kino_core::models::SubtitleTrack;
+use kino_core::models::{Movie, SubtitleTrack};
 use kino_core::services::AppServices;
 
 use crate::components::cards::{action_btn, progress_bar};
@@ -9,18 +9,18 @@ use crate::message::Message;
 use crate::theme;
 
 pub struct PlayerViewState<'a> {
-    pub movie_id: Option<&'a str>,
+    pub movie: Option<&'a Movie>,
     pub selected_quality_idx: usize,
     pub playing: bool,
     pub pos_secs: u64,
     pub sub_menu_open: bool,
     pub active_sub: Option<&'a str>,
+    pub is_fullscreen: bool,
 }
 
 pub fn view(services: &AppServices, state: PlayerViewState<'_>) -> Element<'static, Message> {
-    let movie = state.movie_id.and_then(|id| services.catalog.get_by_id(id));
-    let (title, quality, duration_secs, subs) = match movie {
-        Some(ref m) => {
+    let (title, quality, duration_secs, subs) = match state.movie {
+        Some(m) => {
             let q = m
                 .sources
                 .get(state.selected_quality_idx)
@@ -82,7 +82,13 @@ pub fn view(services: &AppServices, state: PlayerViewState<'_>) -> Element<'stat
     if state.sub_menu_open {
         layout = layout.push(subtitle_popover(&subs, state.active_sub));
     }
-    layout = layout.push(controls_bar(state.playing, state.pos_secs, duration_secs, state.sub_menu_open));
+    layout = layout.push(controls_bar(
+        state.playing,
+        state.pos_secs,
+        duration_secs,
+        state.sub_menu_open,
+        state.is_fullscreen,
+    ));
 
     container(layout)
         .width(Length::Fill)
@@ -121,7 +127,13 @@ fn subtitle_popover(subs: &[SubtitleTrack], active_sub: Option<&str>) -> Element
     .into()
 }
 
-fn controls_bar(playing: bool, pos: u64, dur: u64, sub_open: bool) -> Element<'static, Message> {
+fn controls_bar(
+    playing: bool,
+    pos: u64,
+    dur: u64,
+    sub_open: bool,
+    is_fullscreen: bool,
+) -> Element<'static, Message> {
     let ratio = (pos as f32 / dur.max(1) as f32).clamp(0.0, 1.0);
     let buffer_ratio = (ratio + 0.14).clamp(0.0, 1.0);
     let (play_icon, play_label) = if playing { (Icon::Pause, "Pausar") } else { (Icon::Play, "Reproducir") };
@@ -137,6 +149,12 @@ fn controls_bar(playing: bool, pos: u64, dur: u64, sub_open: bool) -> Element<'s
     .padding([8, 14])
     .style(theme::quality_button_style(sub_open))
     .on_press(Message::PlayerToggleSubMenu);
+
+    let fs_label = if is_fullscreen { "Salir" } else { "Pantalla completa" };
+    let fs_btn = button(text(fs_label).size(13).color(theme::TEXT_PRIMARY))
+        .padding([8, 14])
+        .style(theme::quality_button_style(is_fullscreen))
+        .on_press(Message::ToggleFullscreen);
 
     container(
         column![
@@ -157,6 +175,7 @@ fn controls_bar(playing: bool, pos: u64, dur: u64, sub_open: bool) -> Element<'s
                     .color(theme::TEXT_SILVER),
                 Space::new().width(Length::Fill),
                 sub_btn,
+                fs_btn,
             ]
             .spacing(10)
             .align_y(Alignment::Center)

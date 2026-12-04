@@ -1,17 +1,22 @@
-use iced::widget::{Space, button, column, container, row, text};
+use iced::widget::{Space, button, column, container, image, row, text};
 use iced::{Alignment, Element, Length};
-use kino_core::models::WatchProgress;
+use kino_core::models::{Movie, WatchProgress};
 use kino_core::services::AppServices;
 
 use crate::components::cards::{action_btn, progress_bar, progress_movie_card};
 use crate::components::icons::{Icon, icon};
+use crate::image_store::ImageStore;
 use crate::message::Message;
 use crate::theme;
 
 const DEFAULT_PRIMARY: [u8; 3] = [34, 42, 62];
 const DEFAULT_ACCENT: [u8; 3] = [245, 158, 11];
 
-pub fn view(services: &AppServices) -> Element<'static, Message> {
+pub fn view(
+    services: &AppServices,
+    catalog: &[Movie],
+    images: &ImageStore,
+) -> Element<'static, Message> {
     let items = services.library.continue_watching();
 
     let clear_btn: Element<'static, Message> = if items.is_empty() {
@@ -54,7 +59,7 @@ pub fn view(services: &AppServices) -> Element<'static, Message> {
 
     let mut grid = row![].spacing(16);
     for item in rest {
-        let (primary, accent) = movie_colors(services, &item.movie_id);
+        let (primary, accent, poster) = movie_visuals(services, catalog, images, &item.movie_id);
         let remove_btn = button(icon(Icon::X, 13.0, theme::TEXT_SECONDARY))
             .padding(6)
             .style(theme::ghost_icon_button_style)
@@ -62,7 +67,7 @@ pub fn view(services: &AppServices) -> Element<'static, Message> {
 
         grid = grid.push(
             column![
-                progress_movie_card(item, primary, accent),
+                progress_movie_card(item, primary, accent, poster),
                 row![
                     Space::new().width(Length::Fill),
                     remove_btn,
@@ -87,12 +92,23 @@ pub fn view(services: &AppServices) -> Element<'static, Message> {
     col.into()
 }
 
-fn movie_colors(services: &AppServices, movie_id: &str) -> ([u8; 3], [u8; 3]) {
-    services
-        .catalog
-        .get_by_id(movie_id)
-        .map(|m| (m.primary_rgb, m.accent_rgb))
-        .unwrap_or((DEFAULT_PRIMARY, DEFAULT_ACCENT))
+fn movie_visuals(
+    services: &AppServices,
+    catalog: &[Movie],
+    images: &ImageStore,
+    movie_id: &str,
+) -> ([u8; 3], [u8; 3], Option<image::Handle>) {
+    let movie = catalog
+        .iter()
+        .find(|m| m.id == movie_id)
+        .cloned()
+        .or_else(|| services.catalog.get_by_id(movie_id));
+    movie
+        .map(|m| {
+            let poster = images.handle_for(m.poster_url.as_deref());
+            (m.primary_rgb, m.accent_rgb, poster)
+        })
+        .unwrap_or((DEFAULT_PRIMARY, DEFAULT_ACCENT, None))
 }
 
 fn featured_resume_card(item: &WatchProgress) -> Element<'static, Message> {

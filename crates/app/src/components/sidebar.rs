@@ -17,36 +17,12 @@ pub fn view(active: Screen, collapsed: bool) -> Element<'static, Message> {
         nav_item("Búsqueda", Icon::Search, Screen::Search, active, collapsed),
         Space::new().height(24),
         section_header("BIBLIOTECA", collapsed),
-        nav_item(
-            "Estantería VHS",
-            Icon::Film,
-            Screen::VhsShelf,
-            active,
-            collapsed,
-        ),
-        nav_item(
-            "Seguir viendo",
-            Icon::History,
-            Screen::ContinueWatching,
-            active,
-            collapsed,
-        ),
-        nav_item(
-            "Descargas",
-            Icon::Download,
-            Screen::Downloads,
-            active,
-            collapsed,
-        ),
+        nav_item("Estantería VHS", Icon::Film, Screen::VhsShelf, active, collapsed),
+        nav_item("Seguir viendo", Icon::History, Screen::ContinueWatching, active, collapsed),
+        nav_item("Descargas", Icon::Download, Screen::Downloads, active, collapsed),
         Space::new().height(Length::Fill),
         section_header("SISTEMA", collapsed),
-        nav_item(
-            "Ajustes",
-            Icon::Settings,
-            Screen::Settings,
-            active,
-            collapsed,
-        ),
+        nav_item("Ajustes", Icon::Settings, Screen::Settings, active, collapsed),
     ]
     .spacing(4)
     .height(Length::Fill);
@@ -66,11 +42,7 @@ pub fn view(active: Screen, collapsed: bool) -> Element<'static, Message> {
 }
 
 fn brand_header(collapsed: bool) -> Element<'static, Message> {
-    let toggle_icon = if collapsed {
-        Icon::PanelLeftOpen
-    } else {
-        Icon::PanelLeftClose
-    };
+    let toggle_icon = if collapsed { Icon::PanelLeftOpen } else { Icon::PanelLeftClose };
     let toggle_btn = button(icon(toggle_icon, 16.0, theme::TEXT_SECONDARY))
         .padding(7)
         .style(theme::ghost_icon_button_style)
@@ -93,22 +65,10 @@ fn brand_header(collapsed: bool) -> Element<'static, Message> {
         container(
             row![
                 row![
-                    text("ØPΞN ")
-                        .size(16)
-                        .font(theme::FONT_BOLD)
-                        .color(theme::TEXT_PRIMARY),
-                    text("V")
-                        .size(16)
-                        .font(theme::FONT_BOLD)
-                        .color(theme::TEXT_PRIMARY),
-                    text("Λ")
-                        .size(16)
-                        .font(theme::FONT_BOLD)
-                        .color(theme::ACCENT),
-                    text("ULT")
-                        .size(16)
-                        .font(theme::FONT_BOLD)
-                        .color(theme::TEXT_PRIMARY),
+                    text("ØPΞN ").size(16).font(theme::FONT_BOLD).color(theme::TEXT_PRIMARY),
+                    text("V").size(16).font(theme::FONT_BOLD).color(theme::TEXT_PRIMARY),
+                    text("Λ").size(16).font(theme::FONT_BOLD).color(theme::ACCENT),
+                    text("ULT").size(16).font(theme::FONT_BOLD).color(theme::TEXT_PRIMARY),
                 ]
                 .spacing(0)
                 .align_y(Alignment::Center),

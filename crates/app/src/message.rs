@@ -1,4 +1,4 @@
-use kino_core::models::SortOrder;
+use kino_core::models::{Movie, SortOrder};
 
 use crate::screen::Screen;
 
@@ -7,6 +7,7 @@ pub enum Message {
     Navigate(Screen),
     GoBack,
     ToggleSidebar,
+    ToggleFullscreen,
     OpenDetail(String),
     OpenPlayer(String),
     SelectQuality(usize),
@@ -20,6 +21,7 @@ pub enum Message {
     GenreChanged(String),
     QualityFilterChanged(String),
     SortChanged(SortOrder),
+    LoadMoreSearch,
     SelectVhs(usize),
     PlayerTogglePlay,
     PlayerSeekRelative(i64),
@@ -30,4 +32,16 @@ pub enum Message {
     TmdbKeyChanged(String),
     DownloadsDirChanged(String),
     SaveConfig,
+    TestConnections,
+    ConnectionsTested(String),
+    CatalogLoaded(Result<(Vec<Movie>, Vec<Movie>), String>),
+    SearchLoaded(Result<Vec<Movie>, String>),
+    SearchMoreLoaded(Result<Vec<Movie>, String>),
+    MovieDetailsLoaded(Result<Movie, String>),
+    ImageLoaded {
+        url: String,
+        bytes: Result<Vec<u8>, String>,
+        is_vhs: bool,
+        movie_id: Option<String>,
+    },
 }

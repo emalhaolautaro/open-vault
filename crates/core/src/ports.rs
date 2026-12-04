@@ -14,6 +14,13 @@ pub trait LibraryStore: Send + Sync {
     fn favorites(&self) -> Vec<Movie>;
     fn is_favorite(&self, movie_id: &str) -> bool;
     fn toggle_favorite(&mut self, movie: Movie) -> bool;
+    fn update_favorite_palette(
+        &mut self,
+        _movie_id: &str,
+        _primary_rgb: [u8; 3],
+        _accent_rgb: [u8; 3],
+    ) {
+    }
     fn continue_watching(&self) -> Vec<WatchProgress>;
     fn remove_progress(&mut self, movie_id: &str);
     fn clear_history(&mut self);

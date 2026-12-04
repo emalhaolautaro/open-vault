@@ -37,6 +37,18 @@ impl LibraryStore for MockLibraryStore {
         }
     }
 
+    fn update_favorite_palette(
+        &mut self,
+        movie_id: &str,
+        primary_rgb: [u8; 3],
+        accent_rgb: [u8; 3],
+    ) {
+        if let Some(movie) = self.favorites.iter_mut().find(|m| m.id == movie_id) {
+            movie.primary_rgb = primary_rgb;
+            movie.accent_rgb = accent_rgb;
+        }
+    }
+
     fn continue_watching(&self) -> Vec<WatchProgress> {
         self.progress.clone()
     }

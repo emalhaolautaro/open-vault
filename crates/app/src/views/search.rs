@@ -1,32 +1,36 @@
-use iced::widget::{column, container, pick_list, row, text, text_input};
+use iced::widget::{button, column, container, pick_list, row, text, text_input};
 use iced::{Alignment, Element, Length};
-use kino_core::models::{SearchFilter, SortOrder};
-use kino_core::services::AppServices;
+use kino_core::models::{Movie, SearchFilter, SortOrder};
+use kino_core::providers::TMDB_GENRES;
 
 use crate::components::cards::movie_card;
+use crate::image_store::ImageStore;
 use crate::message::Message;
 use crate::theme;
 
 const QUALITY_OPTIONS: [&str; 4] = ["Todas", "2160p", "1080p", "720p"];
 
-pub fn view(services: &AppServices, filter: &SearchFilter) -> Element<'static, Message> {
-    let search_bar = text_input("Buscar por título, director o año...", &filter.query)
+pub struct SearchViewProps<'a> {
+    pub results: &'a [Movie],
+    pub images: &'a ImageStore,
+    pub filter: &'a SearchFilter,
+    pub loading: bool,
+    pub loading_more: bool,
+    pub can_load_more: bool,
+}
+
+pub fn view(props: SearchViewProps<'_>) -> Element<'static, Message> {
+    let search_bar = text_input("Buscar por título, director o año...", &props.filter.query)
         .on_input(Message::SearchChanged)
         .padding([12, 16])
         .style(theme::input_style);
 
     let mut genre_options = vec!["Todos".to_string()];
-    genre_options.extend(services.catalog.genres());
-    let selected_genre = filter
-        .genre
-        .clone()
-        .unwrap_or_else(|| "Todos".to_string());
+    genre_options.extend(TMDB_GENRES.iter().map(|g| (*g).to_string()));
+    let selected_genre = props.filter.genre.clone().unwrap_or_else(|| "Todos".to_string());
 
     let quality_options: Vec<String> = QUALITY_OPTIONS.iter().map(|s| (*s).to_string()).collect();
-    let selected_quality = filter
-        .quality
-        .clone()
-        .unwrap_or_else(|| "Todas".to_string());
+    let selected_quality = props.filter.quality.clone().unwrap_or_else(|| "Todas".to_string());
 
     let genre_picker = labeled_picker(
         "Género",
@@ -38,7 +42,7 @@ pub fn view(services: &AppServices, filter: &SearchFilter) -> Element<'static, M
 
     let sort_picker = labeled_picker(
         "Orden",
-        pick_list(SortOrder::ALL, Some(filter.sort), Message::SortChanged)
+        pick_list(SortOrder::ALL, Some(props.filter.sort), Message::SortChanged)
             .padding([8, 12])
             .style(theme::pick_list_style)
             .menu_style(theme::menu_style),
@@ -46,24 +50,31 @@ pub fn view(services: &AppServices, filter: &SearchFilter) -> Element<'static, M
 
     let quality_picker = labeled_picker(
         "Calidad",
-        pick_list(
-            quality_options,
-            Some(selected_quality),
-            Message::QualityFilterChanged,
-        )
-        .padding([8, 12])
-        .style(theme::pick_list_style)
-        .menu_style(theme::menu_style),
+        pick_list(quality_options, Some(selected_quality), Message::QualityFilterChanged)
+            .padding([8, 12])
+            .style(theme::pick_list_style)
+            .menu_style(theme::menu_style),
     );
 
-    let filters = row![genre_picker, sort_picker, quality_picker]
-        .spacing(14)
-        .wrap();
+    let filters = row![genre_picker, sort_picker, quality_picker].spacing(14).wrap();
 
-    let results = services.catalog.search(filter);
-    let results_label = format!("{} resultados encontrados", results.len());
+    let results_label = if props.loading {
+        "Buscando películas...".to_string()
+    } else {
+        format!("{} resultados encontrados", props.results.len())
+    };
 
-    let grid_section: Element<'static, Message> = if results.is_empty() {
+    let grid_section: Element<'static, Message> = if props.loading && props.results.is_empty() {
+        container(
+            text("Buscando películas...")
+                .size(14)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .width(Length::Fill)
+        .padding(24)
+        .style(theme::surface_clean_style)
+        .into()
+    } else if props.results.is_empty() {
         container(
             text("No se encontraron películas con los filtros actuales.")
                 .size(14)
@@ -75,24 +86,50 @@ pub fn view(services: &AppServices, filter: &SearchFilter) -> Element<'static, M
         .into()
     } else {
         let mut grid = row![].spacing(16);
-        for movie in &results {
-            grid = grid.push(movie_card(movie, movie.primary_rgb, movie.accent_rgb));
+        for movie in props.results {
+            let poster = props.images.handle_for(movie.poster_url.as_deref());
+            grid = grid.push(movie_card(movie, movie.primary_rgb, movie.accent_rgb, poster));
         }
         grid.wrap().into()
     };
 
-    column![
-        text("Búsqueda")
-            .size(28)
-            .font(theme::FONT_BOLD)
-            .color(theme::TEXT_PRIMARY),
+    let mut content = column![
+        text("Búsqueda").size(28).font(theme::FONT_BOLD).color(theme::TEXT_PRIMARY),
         search_bar,
         filters,
         text(results_label).size(13).color(theme::TEXT_SECONDARY),
         grid_section,
     ]
-    .spacing(18)
-    .into()
+    .spacing(18);
+
+    if !props.results.is_empty() && props.can_load_more && !props.loading {
+        let btn_label = if props.loading_more {
+            "Cargando más..."
+        } else {
+            "Cargar más películas"
+        };
+        let mut load_more_btn = button(
+            text(btn_label)
+                .size(13)
+                .font(theme::FONT_SEMIBOLD)
+                .color(theme::TEXT_PRIMARY),
+        )
+        .padding([10, 22])
+        .style(theme::secondary_button_style);
+
+        if !props.loading_more {
+            load_more_btn = load_more_btn.on_press(Message::LoadMoreSearch);
+        }
+
+        content = content.push(
+            container(load_more_btn)
+                .width(Length::Fill)
+                .center_x(Length::Fill)
+                .padding([8, 0]),
+        );
+    }
+
+    content.into()
 }
 
 fn labeled_picker<'a>(
@@ -100,10 +137,7 @@ fn labeled_picker<'a>(
     picker: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     row![
-        text(label)
-            .size(12)
-            .font(theme::FONT_MEDIUM)
-            .color(theme::TEXT_SECONDARY),
+        text(label).size(12).font(theme::FONT_MEDIUM).color(theme::TEXT_SECONDARY),
         picker.into(),
     ]
     .spacing(8)

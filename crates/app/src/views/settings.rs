@@ -18,8 +18,15 @@ pub fn view<'a>(config: &'a AppConfig, status_notice: Option<&'a str>) -> Elemen
                 .font(theme::FONT_BOLD)
                 .color(theme::TEXT_PRIMARY),
             labeled_input(
-                "URL base de catálogo / torrents",
-                "https://yts.mx/api/v2",
+                "TMDB API Key — Catálogo principal, posters y backdrops",
+                "Pegá tu TMDB API Key...",
+                &config.tmdb_api_key,
+                true,
+                Message::TmdbKeyChanged,
+            ),
+            labeled_input(
+                "Proveedor de fuentes torrent (URL base YTS / mirror)",
+                "https://movies-api.accel.li/api/v2",
                 &config.catalog_api_url,
                 false,
                 Message::CatalogUrlChanged,
@@ -30,13 +37,6 @@ pub fn view<'a>(config: &'a AppConfig, status_notice: Option<&'a str>) -> Elemen
                 &config.subtitles_api_url,
                 false,
                 Message::SubtitlesUrlChanged,
-            ),
-            labeled_input(
-                "TMDB API Key (Metadatos, Posters y Logos VHS)",
-                "Pegá tu TMDB API Key...",
-                &config.tmdb_api_key,
-                true,
-                Message::TmdbKeyChanged,
             ),
             labeled_input(
                 "Carpeta de descargas offline",
@@ -50,10 +50,15 @@ pub fn view<'a>(config: &'a AppConfig, status_notice: Option<&'a str>) -> Elemen
                     .padding([10, 20])
                     .style(theme::primary_button_style)
                     .on_press(Message::SaveConfig),
+                button(text("Probar conexión").size(14).color(theme::TEXT_PRIMARY))
+                    .padding([10, 20])
+                    .style(theme::secondary_button_style)
+                    .on_press(Message::TestConnections),
                 notice,
             ]
             .spacing(16)
-            .align_y(Alignment::Center),
+            .align_y(Alignment::Center)
+            .wrap(),
         ]
         .spacing(10),
     )

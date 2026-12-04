@@ -1,11 +1,15 @@
+use crate::storage::{FileSecretStore, SecretStore, app_config_dir};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+
+const TMDB_SECRET_KEY: &str = "tmdb_api_key";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub catalog_api_url: String,
     pub subtitles_api_url: String,
+    #[serde(skip_serializing, default)]
     pub tmdb_api_key: String,
     pub preferred_subtitle_lang: String,
     pub default_quality: String,
@@ -20,7 +24,7 @@ impl Default for AppConfig {
             .unwrap_or_else(|| "./downloads".to_string());
 
         Self {
-            catalog_api_url: "https://yts.mx/api/v2".to_string(),
+            catalog_api_url: "https://movies-api.accel.li/api/v2".to_string(),
             subtitles_api_url: "https://yifysubtitles.ch".to_string(),
             tmdb_api_key: String::new(),
             preferred_subtitle_lang: "Español (Latino)".to_string(),
@@ -32,7 +36,7 @@ impl Default for AppConfig {
 
 impl AppConfig {
     pub fn config_path() -> Option<PathBuf> {
-        dirs::config_dir().map(|dir| dir.join("open-vault").join("config.json"))
+        app_config_dir().map(|dir| dir.join("config.json"))
     }
 
     pub fn load() -> Self {
@@ -40,10 +44,18 @@ impl AppConfig {
             return Self::default();
         };
 
-        fs::read_to_string(path)
+        let mut cfg: Self = fs::read_to_string(path)
             .ok()
             .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+
+        if let Some(store) = FileSecretStore::default_store()
+            && let Some(secret) = store.get(TMDB_SECRET_KEY)
+        {
+            cfg.tmdb_api_key = secret;
+        }
+
+        cfg
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -52,6 +64,15 @@ impl AppConfig {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(path, json).map_err(|e| e.to_string())
+        fs::write(path, json).map_err(|e| e.to_string())?;
+
+        if let Some(store) = FileSecretStore::default_store() {
+            if self.tmdb_api_key.trim().is_empty() {
+                store.delete(TMDB_SECRET_KEY)?;
+            } else {
+                store.set(TMDB_SECRET_KEY, self.tmdb_api_key.trim())?;
+            }
+        }
+        Ok(())
     }
 }
