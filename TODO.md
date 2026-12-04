@@ -5,7 +5,7 @@
 ---
 
 ## Fase 0 — Identidad, Diseño y Planificación
-- [ ] **Definir nuevo nombre e identidad** del proyecto (reemplazando *Glass Cinema*).
+- [x] **Definir nuevo nombre e identidad:** **ØPΞN VΛULT** (`open-vault`), paleta `#0B0B0F` (negro azulado dominante) + `#1A0F2E` (violeta profundo en superficies) + `#8A2BE2` (violeta eléctrico solo en acentos/botones/indicadores/logo) + `#A0A0B8` (gris lavanda).
 - [x] **Definir paleta de colores y tokens visuales** (`#0D0E12` base / `#13151B` canvas / `#1B1E27` cards / `#F59E0B` ámbar / `#E6E8EE`–`#9CA3B2` plata).
 - [x] **Diseñar pantallas en OpenPencil ([app.op](design/app.op)):**
   - [x] **Home:** Sidebar fija colapsable (`Inicio`, `Búsqueda` · `Estantería VHS`, `Seguir viendo`, `Descargas` · `Ajustes`) + Hero banner + filas horizontales (*Seguir viendo*, *Tendencias*).
@@ -21,9 +21,9 @@
 ---
 
 ## Fase 1 — Spikes Técnicos y Arquitectura Rust
-- [ ] **Inicializar workspace de Cargo** separado en crates:
-  - `core` (modelos, APIs, torrents, subtítulos, persistencia)
-  - `ui` (aplicación Iced, tema, vistas y componentes)
+- [x] **Inicializar workspace de Cargo** separado en crates:
+  - `crates/core` (`kino-core`: modelos, config persistente, y próximos servicios API/torrents/subtítulos)
+  - `crates/app` (`kino-app`: shell navegable en **Iced 0.14** con paleta aprobada y sidebar colapsable)
 - [ ] **Spike de Reproductor de Video en Rust + Iced:**
   - Evaluar y validar `libmpv` vs `gstreamer` / `iced_video_player` en Linux (soporte MKV, H.264/H.265, pistas de audio y subtítulos SRT/ASS sin tirones).
 - [ ] **Spike de Streaming Torrent:**

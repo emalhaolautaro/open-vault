@@ -1,0 +1,12 @@
+[package]
+name = "kino-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+iced = { version = "0.14", features = ["svg"] }
+kino-core = { path = "../core" }
