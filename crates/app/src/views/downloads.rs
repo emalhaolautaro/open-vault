@@ -1,16 +1,18 @@
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
 use openvault_core::models::{DownloadItem, DownloadState};
-use openvault_core::services::AppServices;
 
 use crate::components::cards::{action_btn, progress_bar};
 use crate::components::icons::{Icon, icon};
 use crate::message::Message;
 use crate::theme;
 
-pub fn view(services: &AppServices) -> Element<'static, Message> {
-    let items = services.downloads.items();
-    let (used_gb, total_gb) = services.downloads.disk_usage_gb();
+pub fn view(
+    items: &[DownloadItem],
+    disk_usage_gb: (f32, f32),
+    notice: Option<&str>,
+) -> Element<'static, Message> {
+    let (used_gb, total_gb) = disk_usage_gb;
     let disk_ratio = if total_gb > 0.0 { used_gb / total_gb } else { 0.0 };
 
     let disk_card = container(
@@ -61,7 +63,7 @@ pub fn view(services: &AppServices) -> Element<'static, Message> {
         grid.wrap().into()
     };
 
-    column![
+    let mut page = column![
         text("Descargas")
             .size(28)
             .font(theme::FONT_BOLD)
@@ -69,20 +71,32 @@ pub fn view(services: &AppServices) -> Element<'static, Message> {
         text("Transferencias activas y biblioteca disponible sin conexión.")
             .size(13)
             .color(theme::TEXT_SECONDARY),
-        disk_card,
-        text("En progreso y pausadas")
-            .size(17)
-            .font(theme::FONT_BOLD)
-            .color(theme::TEXT_PRIMARY),
-        active_section,
-        text("Listas para ver offline")
-            .size(17)
-            .font(theme::FONT_BOLD)
-            .color(theme::TEXT_PRIMARY),
-        completed_section,
     ]
-    .spacing(18)
-    .into()
+    .spacing(18);
+    if let Some(msg) = notice {
+        page = page.push(
+            container(text(msg.to_string()).size(13).color(theme::ACCENT))
+                .width(Length::Fill)
+                .padding([12, 16])
+                .style(theme::card_style),
+        );
+    }
+    page.push(disk_card)
+        .push(
+            text("En progreso y pausadas")
+                .size(17)
+                .font(theme::FONT_BOLD)
+                .color(theme::TEXT_PRIMARY),
+        )
+        .push(active_section)
+        .push(
+            text("Listas para ver offline")
+                .size(17)
+                .font(theme::FONT_BOLD)
+                .color(theme::TEXT_PRIMARY),
+        )
+        .push(completed_section)
+        .into()
 }
 
 fn empty_box(msg: &'static str) -> Element<'static, Message> {
@@ -94,21 +108,22 @@ fn empty_box(msg: &'static str) -> Element<'static, Message> {
 }
 
 fn active_download_row(item: &DownloadItem) -> Element<'static, Message> {
+    let pct = item.progress_ratio() * 100.0;
     let (status_line, toggle_icon, toggle_label) = match &item.state {
         DownloadState::Downloading { speed_mbps, peers, eta } => (
             format!(
-                "{:.1} / {:.1} GB · {:.1} MB/s · {} peers · ETA {}",
+                "{pct:.0}% · {:.2} / {:.2} GB · {:.2} MB/s · {} peers · ETA {}",
                 item.downloaded_gb, item.total_gb, speed_mbps, peers, eta
             ),
             Icon::Pause,
             "Pausar",
         ),
         DownloadState::Paused => (
-            format!("{:.1} / {:.1} GB · En pausa", item.downloaded_gb, item.total_gb),
+            format!("{pct:.0}% · {:.2} / {:.2} GB · En pausa", item.downloaded_gb, item.total_gb),
             Icon::Play,
             "Reanudar",
         ),
-        DownloadState::Completed => ("Completada".to_string(), Icon::Play, "Ver"),
+        DownloadState::Completed => ("100% · Completada".to_string(), Icon::Play, "Ver"),
     };
 
     container(
@@ -142,18 +157,26 @@ fn active_download_row(item: &DownloadItem) -> Element<'static, Message> {
 }
 
 fn completed_card(item: &DownloadItem) -> Element<'static, Message> {
-    container(
+    let header_btn = button(
         column![
             container(text("OFFLINE").size(10).color(theme::ACCENT))
                 .padding([3, 8])
                 .style(theme::badge_amber_style),
-            text(item.title.clone())
-                .size(16)
-                .font(theme::FONT_BOLD)
-                .color(theme::TEXT_PRIMARY),
+            text(item.title.clone()).size(16).font(theme::FONT_BOLD).color(theme::TEXT_PRIMARY),
             text(format!("{} · {:.1} GB", item.quality, item.total_gb))
                 .size(12)
                 .color(theme::TEXT_SECONDARY),
+        ]
+        .spacing(6),
+    )
+    .width(Length::Fill)
+    .padding(0)
+    .style(theme::ghost_icon_button_style)
+    .on_press(Message::OpenDetail(item.movie_id.clone()));
+
+    container(
+        column![
+            header_btn,
             Space::new().height(Length::Fill),
             row![
                 action_btn(Icon::Play, "Ver", true, Message::OpenPlayer(item.movie_id.clone())),

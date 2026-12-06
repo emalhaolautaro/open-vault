@@ -20,6 +20,8 @@ pub enum Icon {
     Subtitles,
     Trash2,
     X,
+    Maximize,
+    Minimize,
 }
 
 impl Icon {
@@ -40,6 +42,8 @@ impl Icon {
             Self::Subtitles => include_bytes!("../../assets/lucide/subtitles.svg"),
             Self::Trash2 => include_bytes!("../../assets/lucide/trash-2.svg"),
             Self::X => include_bytes!("../../assets/lucide/x.svg"),
+            Self::Maximize => include_bytes!("../../assets/lucide/maximize.svg"),
+            Self::Minimize => include_bytes!("../../assets/lucide/minimize.svg"),
         }
     }
 }

@@ -1,5 +1,5 @@
 use iced::Task;
-use openvault_core::models::{Movie, SearchFilter};
+use openvault_core::models::{Movie, SearchFilter, SubtitleTrack};
 
 use crate::app::OpenVaultApp;
 use crate::message::Message;
@@ -34,9 +34,12 @@ impl OpenVaultApp {
         if self.screen != Screen::Detail {
             self.previous_screen = self.screen;
         }
+        if self.selected_movie_id.as_deref() != Some(id.as_str()) {
+            self.detail_subtitles.clear();
+        }
         let needs_details = self.find_movie(&id).is_some_and(|m| {
             m.runtime_mins == 0 || m.imdb_code.trim().is_empty() || m.sources.is_empty()
-        });
+        }) || self.detail_subtitles.is_empty();
         let is_tmdb_id = !id.is_empty() && id.chars().all(|c| c.is_ascii_digit());
 
         let mut batch = vec![self.enqueue_movie_media(&id)];
@@ -45,6 +48,7 @@ impl OpenVaultApp {
             batch.push(tasks::fetch_movie_details(
                 self.config.tmdb_api_key.clone(),
                 self.config.catalog_api_url.clone(),
+                self.config.subtitles_api_url.clone(),
                 id.clone(),
             ));
         } else {
@@ -138,12 +142,18 @@ impl OpenVaultApp {
         self.images.enqueue_movies(&added, false)
     }
 
-    pub(crate) fn on_movie_details_loaded(&mut self, result: Result<Movie, String>) -> Task<Message> {
+    pub(crate) fn on_movie_details_loaded(
+        &mut self,
+        result: Result<(Movie, Vec<SubtitleTrack>), String>,
+    ) -> Task<Message> {
         self.loading_detail = false;
-        let Ok(detailed) = result else {
+        let Ok((detailed, subtitles)) = result else {
             return Task::none();
         };
         let target_id = detailed.id.clone();
+        if self.selected_movie_id.as_deref() == Some(target_id.as_str()) {
+            self.detail_subtitles = subtitles;
+        }
         for movie in self
             .live_movies
             .iter_mut()

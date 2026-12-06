@@ -150,9 +150,10 @@ fn controls_bar(
     .style(theme::quality_button_style(sub_open))
     .on_press(Message::PlayerToggleSubMenu);
 
-    let fs_label = if is_fullscreen { "Salir" } else { "Pantalla completa" };
-    let fs_btn = button(text(fs_label).size(13).color(theme::TEXT_PRIMARY))
-        .padding([8, 14])
+    let fs_icon = if is_fullscreen { Icon::Minimize } else { Icon::Maximize };
+    let fs_color = if is_fullscreen { theme::ACCENT } else { theme::TEXT_PRIMARY };
+    let fs_btn = button(icon(fs_icon, 16.0, fs_color))
+        .padding([8, 10])
         .style(theme::quality_button_style(is_fullscreen))
         .on_press(Message::ToggleFullscreen);
 
@@ -178,8 +179,7 @@ fn controls_bar(
                 fs_btn,
             ]
             .spacing(10)
-            .align_y(Alignment::Center)
-            .wrap(),
+            .align_y(Alignment::Center),
         ]
         .spacing(8),
     )

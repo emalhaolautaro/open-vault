@@ -1,4 +1,7 @@
-use openvault_core::models::{Movie, SortOrder};
+use std::sync::Arc;
+
+use openvault_core::models::{DownloadItem, Movie, SortOrder, SubtitleTrack};
+use openvault_core::torrent::DownloadManager;
 
 use crate::screen::Screen;
 
@@ -37,7 +40,11 @@ pub enum Message {
     CatalogLoaded(Result<(Vec<Movie>, Vec<Movie>), String>),
     SearchLoaded(Result<Vec<Movie>, String>),
     SearchMoreLoaded(Result<Vec<Movie>, String>),
-    MovieDetailsLoaded(Result<Movie, String>),
+    MovieDetailsLoaded(Result<(Movie, Vec<SubtitleTrack>), String>),
+    DownloadManagerReady(Result<Arc<DownloadManager>, String>),
+    DownloadStarted(Result<DownloadItem, String>),
+    DownloadActionDone(Result<String, String>),
+    DownloadsTick,
     ImageLoaded {
         url: String,
         bytes: Result<Vec<u8>, String>,

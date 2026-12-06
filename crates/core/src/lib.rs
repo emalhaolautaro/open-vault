@@ -9,3 +9,5 @@ pub mod providers;
 pub mod services;
 pub mod storage;
 pub mod store;
+pub mod subtitles;
+pub mod torrent;

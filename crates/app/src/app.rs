@@ -1,13 +1,18 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
 use iced::{Subscription, Task};
 use openvault_core::config::AppConfig;
-use openvault_core::models::{Movie, SearchFilter};
+use openvault_core::models::{DownloadItem, Movie, SearchFilter, SubtitleTrack};
 use openvault_core::services::AppServices;
 use openvault_core::storage::SessionDir;
+use openvault_core::torrent::DownloadManager;
 
 use crate::image_store::ImageStore;
 use crate::message::Message;
 use crate::screen::Screen;
-use crate::tasks;
+use crate::{tasks, tasks_downloads};
 
 pub struct OpenVaultApp {
     pub(crate) services: AppServices,
@@ -37,6 +42,11 @@ pub struct OpenVaultApp {
     pub(crate) player_active_sub: Option<String>,
     pub(crate) config: AppConfig,
     pub(crate) status_notice: Option<String>,
+    pub(crate) download_manager: Option<Arc<DownloadManager>>,
+    pub(crate) live_downloads: Vec<DownloadItem>,
+    pub(crate) disk_usage_gb: (f32, f32),
+    pub(crate) download_notice: Option<String>,
+    pub(crate) detail_subtitles: Vec<SubtitleTrack>,
 }
 
 impl OpenVaultApp {
@@ -48,6 +58,7 @@ impl OpenVaultApp {
 
         let catalog_task = tasks::fetch_catalog(config.tmdb_api_key.clone());
         let vhs_task = images.enqueue_vhs_favorites(&favorites);
+        let dl_task = tasks_downloads::init_download_manager(PathBuf::from(&config.downloads_dir));
 
         let app = Self {
             services,
@@ -77,8 +88,13 @@ impl OpenVaultApp {
             player_active_sub: None,
             config,
             status_notice: None,
+            download_manager: None,
+            live_downloads: Vec::new(),
+            disk_usage_gb: (0.0, 50.0),
+            download_notice: None,
+            detail_subtitles: Vec::new(),
         };
-        (app, Task::batch([catalog_task, vhs_task]))
+        (app, Task::batch([catalog_task, vhs_task, dl_task]))
     }
 
     pub fn title(&self) -> String {
@@ -86,54 +102,34 @@ impl OpenVaultApp {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        iced::event::listen_with(|event, _status, _window| match event {
+        let keys = iced::event::listen_with(|event, _status, _window| match event {
             iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key: iced::keyboard::Key::Named(iced::keyboard::key::Named::F11),
                 ..
             }) => Some(Message::ToggleFullscreen),
             _ => None,
-        })
+        });
+        if self.has_active_downloads() {
+            let tick = iced::time::every(Duration::from_secs(1)).map(|_| Message::DownloadsTick);
+            Subscription::batch([keys, tick])
+        } else {
+            keys
+        }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Navigate(screen) => {
-                self.previous_screen = self.screen;
-                self.screen = screen;
-                self.status_notice = None;
-                return self.ensure_screen_images();
-            }
-            Message::GoBack => {
-                self.screen = if self.previous_screen == self.screen {
-                    Screen::Home
-                } else {
-                    self.previous_screen
-                };
-                self.player_sub_menu_open = false;
-                return self.ensure_screen_images();
-            }
+            Message::Navigate(screen) => return self.navigate(screen),
+            Message::GoBack => return self.go_back(),
             Message::ToggleSidebar => self.sidebar_collapsed = !self.sidebar_collapsed,
-            Message::ToggleFullscreen => {
-                self.is_fullscreen = !self.is_fullscreen;
-                let next = self.is_fullscreen;
-                return iced::window::oldest().and_then(move |id| {
-                    iced::window::set_mode(
-                        id,
-                        if next {
-                            iced::window::Mode::Fullscreen
-                        } else {
-                            iced::window::Mode::Windowed
-                        },
-                    )
-                });
-            }
+            Message::ToggleFullscreen => return self.toggle_fullscreen(),
             Message::OpenDetail(id) => return self.open_detail(id),
             Message::OpenPlayer(id) => self.open_player(id),
             Message::SelectQuality(idx) => self.selected_quality_idx = idx,
             Message::ToggleFavorite(id) => return self.toggle_favorite(&id),
-            Message::StartDownload(id) => self.start_download(&id),
-            Message::ToggleDownloadPause(id) => self.services.downloads.toggle_pause(&id),
-            Message::CancelDownload(id) => self.services.downloads.cancel_or_remove(&id),
+            Message::StartDownload(id) => return self.start_real_download(&id),
+            Message::ToggleDownloadPause(id) => return self.toggle_real_download_pause(id),
+            Message::CancelDownload(id) => return self.remove_real_download(id),
             Message::RemoveProgress(id) => self.services.library.remove_progress(&id),
             Message::ClearHistory => self.services.library.clear_history(),
             Message::SearchChanged(q) => {
@@ -166,25 +162,18 @@ impl OpenVaultApp {
             Message::TmdbKeyChanged(v) => self.config.tmdb_api_key = v,
             Message::DownloadsDirChanged(v) => self.config.downloads_dir = v,
             Message::SaveConfig => return self.save_config(),
-            Message::TestConnections => {
-                self.status_notice = Some("Probando conexión...".to_string());
-                return tasks::test_connections(
-                    self.config.tmdb_api_key.clone(),
-                    self.config.catalog_api_url.clone(),
-                );
-            }
+            Message::TestConnections => return self.test_connections(),
             Message::ConnectionsTested(msg) => self.status_notice = Some(msg),
             Message::CatalogLoaded(result) => return self.on_catalog_loaded(result),
             Message::SearchLoaded(result) => return self.on_search_loaded(result),
             Message::SearchMoreLoaded(result) => return self.on_search_more_loaded(result),
             Message::MovieDetailsLoaded(result) => return self.on_movie_details_loaded(result),
+            Message::DownloadManagerReady(res) => self.on_download_manager_ready(res),
+            Message::DownloadStarted(res) => return self.on_download_started(res),
+            Message::DownloadActionDone(res) => return self.on_download_action_done(res),
+            Message::DownloadsTick => return self.refresh_downloads_snapshot(),
             Message::ImageLoaded { url, bytes, is_vhs, movie_id } => {
-                if let Some((primary, accent)) =
-                    self.images.on_loaded(url, bytes, is_vhs, movie_id.as_deref())
-                    && let Some(id) = movie_id
-                {
-                    self.apply_palette(&id, primary, accent);
-                }
+                self.on_image_loaded(url, bytes, is_vhs, movie_id);
             }
         }
         Task::none()

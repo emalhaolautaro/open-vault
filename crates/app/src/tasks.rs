@@ -1,6 +1,7 @@
 use iced::Task;
-use openvault_core::models::SearchFilter;
+use openvault_core::models::{SearchFilter, SubtitleTrack};
 use openvault_core::providers::{TmdbClient, YtsClient, build_http_client, fetch_image_bytes};
+use openvault_core::subtitles::YifySubtitleClient;
 
 use crate::message::Message;
 
@@ -51,6 +52,7 @@ fn search_movies_page(
 pub fn fetch_movie_details(
     tmdb_key: String,
     torrent_api_url: String,
+    subtitles_api_url: String,
     tmdb_id: String,
 ) -> Task<Message> {
     Task::perform(
@@ -66,7 +68,25 @@ pub fn fetch_movie_details(
             {
                 movie.sources = sources;
             }
-            Ok(movie)
+            let subtitles = if !movie.imdb_code.trim().is_empty()
+                && !subtitles_api_url.trim().is_empty()
+                && let Ok(sub_client) = YifySubtitleClient::new(&subtitles_api_url)
+                && let Ok(entries) = sub_client.list_for_imdb(&movie.imdb_code).await
+            {
+                entries
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, entry)| SubtitleTrack {
+                        id: entry.id,
+                        language: entry.language,
+                        source: "YIFY".to_string(),
+                        active: idx == 0,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            Ok((movie, subtitles))
         },
         Message::MovieDetailsLoaded,
     )

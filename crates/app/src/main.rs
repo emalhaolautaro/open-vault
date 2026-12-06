@@ -3,6 +3,7 @@
 mod app;
 mod app_actions;
 mod app_catalog;
+mod app_downloads;
 mod app_player;
 mod app_view;
 mod components;
@@ -10,6 +11,7 @@ mod image_store;
 mod message;
 mod screen;
 mod tasks;
+mod tasks_downloads;
 mod theme;
 mod views;
 

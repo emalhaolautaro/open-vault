@@ -46,17 +46,17 @@
 
 ## Phase 3 — Streaming, Downloads, Offline Playback & Native Player
 - [ ] **Instant torrent streaming (`librqbit`):**
-  - [ ] Sequential piece downloading from magnet/infohash into `SessionDir` (ephemeral, wiped on exit).
-  - [ ] Local HTTP server with `Range`/seek support and live speed/peer telemetry.
-- [ ] **Persistent downloads & Offline viewing:**
-  - [ ] Full movie downloads into `<downloads_dir>/<movie_id>/` with live progress, speed, ETA, pause/resume, and cancel.
-  - [ ] Trash action deletes both the registry entry and the full movie directory on disk (`remove_dir_all`) immediately freeing disk space.
-  - [ ] **Offline viewing:** play downloaded movies directly from disk with no internet connection (including locally saved subtitles).
+  - [x] Hardened `LocalStreamServer` (`127.0.0.1`-only, ephemeral session token, `HTTP Range` `206`/`416`, zero `CORS: *`).
+  - [ ] Wire live sequential streaming from `TorrentEngine` into `SessionDir` and native playback.
+- [x] **Persistent downloads & Offline viewing:**
+  - [x] Full movie downloads into `<downloads_dir>/<movie_id>/` via `librqbit` (`rust-tls`) with live progress, speed, ETA, pause/resume, and automatic RAM/seeding release on completion.
+  - [x] Trash action deletes both the registry entry and the full movie directory on disk (`safe_delete_download_dir`) immediately freeing disk space.
+  - [x] **Offline-first viewing:** `Play` checks local disk first and launches downloaded movies directly without network/peers, with `OFFLINE` state and delete action in Detail.
 - [ ] **Native video player (`libmpv`):**
   - [ ] Spike and integrate `libmpv` (MKV, H.264/H.265, audio tracks, and SRT/ASS subtitle rendering).
   - [ ] Wire `views/player.rs` controls (play/pause, seek, volume, live progress, automatic *Continue Watching* persistence).
 - [ ] **Subtitle engine:**
-  - [ ] Automatic search & download by `imdb_id`, `.zip` → `.srt` extraction, and encoding normalization (`UTF-8` / `ISO-8859-1` / `Windows-1252`).
+  - [x] Hardened YIFY subtitle search & download by `imdb_id` (Spanish/English prioritized), `.zip` → `.srt` extraction (`zip 9.9.0`, Zip Bomb & Zip Slip & SSRF protection), UTF-8 / Windows-1252 normalization, and automatic multi-language download alongside offline movies (`<video>.<lang>.srt`).
   - [ ] Local `.srt` loading (file picker / drag & drop).
 
 ---

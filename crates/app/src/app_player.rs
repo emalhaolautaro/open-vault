@@ -1,8 +1,33 @@
+use std::path::Path;
+use std::process::Command;
+
 use crate::app::OpenVaultApp;
 use crate::screen::Screen;
 
 impl OpenVaultApp {
     pub(crate) fn open_player(&mut self, id: String) {
+        if let Some(path) = self
+            .download_manager
+            .as_ref()
+            .and_then(|mgr| mgr.local_video_path(&id))
+        {
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("video")
+                .to_string();
+            match spawn_local_player(&path) {
+                Ok(()) => {
+                    self.download_notice = Some(format!("Reproduciendo offline: {file_name}"));
+                }
+                Err(e) => {
+                    self.download_notice =
+                        Some(format!("No se pudo abrir reproductor externo: {e}"));
+                }
+            }
+            return;
+        }
+
         if self.screen != Screen::Player {
             self.previous_screen = self.screen;
         }
@@ -45,4 +70,47 @@ impl OpenVaultApp {
         };
         self.player_pos_secs = next.min(max_secs);
     }
+}
+
+fn spawn_local_player(path: &Path) -> Result<(), String> {
+    if Command::new("mpv").arg(path).spawn().is_ok() {
+        return Ok(());
+    }
+    if Command::new("vlc").arg(path).spawn().is_ok() {
+        return Ok(());
+    }
+    spawn_os_opener(path)
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_os_opener(path: &Path) -> Result<(), String> {
+    Command::new("xdg-open")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_os_opener(path: &Path) -> Result<(), String> {
+    Command::new("open")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_os_opener(path: &Path) -> Result<(), String> {
+    Command::new("cmd")
+        .args(["/C", "start", ""])
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn spawn_os_opener(_path: &Path) -> Result<(), String> {
+    Err("Plataforma no soportada para reproductor externo".to_string())
 }

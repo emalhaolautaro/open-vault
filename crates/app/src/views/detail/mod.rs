@@ -3,7 +3,7 @@ mod sources;
 
 use iced::widget::{Space, button, column, container, image, row, stack, text};
 use iced::{Alignment, ContentFit, Element, Length, Padding};
-use openvault_core::models::Movie;
+use openvault_core::models::{Movie, SubtitleTrack};
 use openvault_core::services::AppServices;
 
 use crate::components::icons::{Icon, icon};
@@ -19,8 +19,10 @@ pub fn view(
     services: &AppServices,
     movie: Option<&Movie>,
     images: &ImageStore,
+    subtitles: &[SubtitleTrack],
     selected_quality_idx: usize,
     loading_detail: bool,
+    is_downloaded: bool,
 ) -> Element<'static, Message> {
     let back_btn = back_button();
 
@@ -44,7 +46,6 @@ pub fn view(
     };
 
     let is_fav = services.library.is_favorite(&movie.id);
-    let subs = services.subtitles.available_for(&movie.imdb_code);
     let poster = images.handle_for(movie.poster_url.as_deref());
     let backdrop_handle = images
         .handle_for(movie.backdrop_url.as_deref())
@@ -72,7 +73,10 @@ pub fn view(
         column![
             back_btn,
             Space::new().height(Length::Fill),
-            row![banner::poster_card(movie, poster), banner::info_panel(movie, is_fav)]
+            row![
+                banner::poster_card(movie, poster),
+                banner::info_panel(movie, is_fav, is_downloaded),
+            ]
                 .spacing(28)
                 .align_y(Alignment::End)
                 .width(Length::Fill),
@@ -94,7 +98,7 @@ pub fn view(
     let lower_body = container(
         column![
             sources::quality_section(movie, selected_quality_idx),
-            sources::subtitles_section(&subs),
+            sources::subtitles_section(subtitles),
         ]
         .spacing(20),
     )

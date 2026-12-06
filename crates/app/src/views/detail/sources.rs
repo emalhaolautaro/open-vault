@@ -53,23 +53,37 @@ pub(super) fn quality_section(movie: &Movie, selected_idx: usize) -> Element<'st
 }
 
 pub(super) fn subtitles_section(subs: &[SubtitleTrack]) -> Element<'static, Message> {
-    let mut pills = row![].spacing(10);
-    for track in subs {
-        pills = pills.push(
-            container(
-                text(format!("{} ({})", track.language, track.source))
-                    .size(12)
-                    .color(theme::TEXT_SILVER),
-            )
-            .padding([8, 14])
-            .style(theme::surface_clean_style),
-        );
-    }
+    let body: Element<'static, Message> = if subs.is_empty() {
+        container(
+            text("Sin subtítulos detectados en YIFY")
+                .size(13)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .width(Length::Fill)
+        .padding([16, 20])
+        .style(theme::surface_clean_style)
+        .into()
+    } else {
+        let mut pills = row![].spacing(10);
+        for track in subs {
+            pills = pills.push(
+                container(
+                    text(format!("{} ({})", track.language, track.source))
+                        .size(12)
+                        .color(theme::TEXT_SILVER),
+                )
+                .padding([8, 14])
+                .style(theme::surface_clean_style),
+            );
+        }
+        pills.wrap().into()
+    };
 
     column![
         text("Subtítulos").size(17).font(theme::FONT_BOLD).color(theme::TEXT_PRIMARY),
-        pills.wrap(),
+        body,
     ]
+    .width(Length::Fill)
     .spacing(12)
     .into()
 }

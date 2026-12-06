@@ -41,7 +41,11 @@ pub(super) fn poster_card(movie: &Movie, poster: Option<image::Handle>) -> Eleme
         .into()
 }
 
-pub(super) fn info_panel(movie: &Movie, is_favorite: bool) -> Element<'static, Message> {
+pub(super) fn info_panel(
+    movie: &Movie,
+    is_favorite: bool,
+    is_downloaded: bool,
+) -> Element<'static, Message> {
     let mut meta_items = row![
         text(format!("{}", movie.year)).size(13).font(theme::FONT_SEMIBOLD).color(theme::ACCENT),
         text("·").size(13).color(theme::TEXT_MUTED),
@@ -69,6 +73,14 @@ pub(super) fn info_panel(movie: &Movie, is_favorite: bool) -> Element<'static, M
             );
     }
 
+    if is_downloaded {
+        meta_items = meta_items.push(
+            container(text("OFFLINE").size(10).font(theme::FONT_BOLD).color(theme::ACCENT))
+                .padding([3, 8])
+                .style(theme::badge_amber_style),
+        );
+    }
+
     let mut genre_row = row![].spacing(8).align_y(Alignment::Center);
     for (idx, genre) in movie.genres.iter().enumerate() {
         if idx > 0 {
@@ -77,10 +89,11 @@ pub(super) fn info_panel(movie: &Movie, is_favorite: bool) -> Element<'static, M
         genre_row = genre_row.push(text(genre.clone()).size(12).color(theme::TEXT_SILVER));
     }
 
+    let play_label = if is_downloaded { "Reproducir offline" } else { "Reproducir" };
     let play_btn = button(
         row![
             icon(Icon::Play, 15.0, theme::ON_ACCENT),
-            text("Reproducir").size(14).font(theme::FONT_BOLD).color(theme::ON_ACCENT),
+            text(play_label).size(14).font(theme::FONT_BOLD).color(theme::ON_ACCENT),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -88,6 +101,12 @@ pub(super) fn info_panel(movie: &Movie, is_favorite: bool) -> Element<'static, M
     .padding([12, 24])
     .style(theme::primary_pill_style)
     .on_press(Message::OpenPlayer(movie.id.clone()));
+
+    let download_btn = if is_downloaded {
+        action_btn(Icon::Trash2, "Borrar descarga", false, Message::CancelDownload(movie.id.clone()))
+    } else {
+        action_btn(Icon::Download, "Descargar offline", false, Message::StartDownload(movie.id.clone()))
+    };
 
     let fav_btn = button(
         container(icon(
@@ -106,19 +125,10 @@ pub(super) fn info_panel(movie: &Movie, is_favorite: bool) -> Element<'static, M
     .style(theme::circle_icon_button_style(is_favorite))
     .on_press(Message::ToggleFavorite(movie.id.clone()));
 
-    let actions = row![
-        play_btn,
-        action_btn(
-            Icon::Download,
-            "Descargar offline",
-            false,
-            Message::StartDownload(movie.id.clone()),
-        ),
-        fav_btn,
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center)
-    .wrap();
+    let actions = row![play_btn, download_btn, fav_btn]
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .wrap();
 
     container(
         column![

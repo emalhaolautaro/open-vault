@@ -79,18 +79,27 @@ impl OpenVaultApp {
             Screen::ContinueWatching => {
                 padded(views::continue_watching::view(&self.services, &self.live_movies, &self.images))
             }
-            Screen::Downloads => padded(views::downloads::view(&self.services)),
+            Screen::Downloads => padded(views::downloads::view(
+                &self.live_downloads,
+                self.disk_usage_gb,
+                self.download_notice.as_deref(),
+            )),
             Screen::Settings => {
                 padded(views::settings::view(&self.config, self.status_notice.as_deref()))
             }
             Screen::Detail => {
                 let movie = self.selected_movie_id.as_deref().and_then(|id| self.find_movie(id));
+                let is_downloaded = movie.as_ref().is_some_and(|m| {
+                    self.download_manager.as_ref().is_some_and(|mgr| mgr.is_downloaded(&m.id))
+                });
                 views::detail::view(
                     &self.services,
                     movie.as_ref(),
                     &self.images,
+                    &self.detail_subtitles,
                     self.selected_quality_idx,
                     self.loading_detail,
+                    is_downloaded,
                 )
             }
             Screen::Player => unreachable!("handled above"),
