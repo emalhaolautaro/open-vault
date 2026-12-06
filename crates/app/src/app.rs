@@ -1,15 +1,15 @@
 use iced::{Subscription, Task};
-use kino_core::config::AppConfig;
-use kino_core::models::{Movie, SearchFilter};
-use kino_core::services::AppServices;
-use kino_core::storage::SessionDir;
+use openvault_core::config::AppConfig;
+use openvault_core::models::{Movie, SearchFilter};
+use openvault_core::services::AppServices;
+use openvault_core::storage::SessionDir;
 
 use crate::image_store::ImageStore;
 use crate::message::Message;
 use crate::screen::Screen;
 use crate::tasks;
 
-pub struct KinoApp {
+pub struct OpenVaultApp {
     pub(crate) services: AppServices,
     pub(crate) _session_dir: Option<SessionDir>,
     pub(crate) images: ImageStore,
@@ -39,7 +39,7 @@ pub struct KinoApp {
     pub(crate) status_notice: Option<String>,
 }
 
-impl KinoApp {
+impl OpenVaultApp {
     pub fn boot(services: AppServices) -> (Self, Task<Message>) {
         let session_dir = SessionDir::new().ok();
         let mut images = ImageStore::new(session_dir.as_ref());

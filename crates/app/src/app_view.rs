@@ -1,7 +1,7 @@
 use iced::widget::{container, row, scrollable};
 use iced::{Element, Length};
 
-use crate::app::KinoApp;
+use crate::app::OpenVaultApp;
 use crate::components::sidebar;
 use crate::message::Message;
 use crate::screen::Screen;
@@ -11,7 +11,7 @@ use crate::views::home::HomeViewProps;
 use crate::views::player::PlayerViewState;
 use crate::views::search::SearchViewProps;
 
-impl KinoApp {
+impl OpenVaultApp {
     pub fn view(&self) -> Element<'_, Message> {
         if self.screen == Screen::Player {
             let movie = self.selected_movie_id.as_deref().and_then(|id| self.find_movie(id));

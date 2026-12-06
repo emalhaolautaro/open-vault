@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, pick_list, row, text, text_input};
 use iced::{Alignment, Element, Length};
-use kino_core::models::{Movie, SearchFilter, SortOrder};
-use kino_core::providers::TMDB_GENRES;
+use openvault_core::models::{Movie, SearchFilter, SortOrder};
+use openvault_core::providers::TMDB_GENRES;
 
 use crate::components::cards::movie_card;
 use crate::image_store::ImageStore;

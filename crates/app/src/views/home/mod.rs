@@ -3,8 +3,8 @@ mod skeleton;
 
 use iced::widget::{Row, Space, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding};
-use kino_core::models::Movie;
-use kino_core::services::AppServices;
+use openvault_core::models::Movie;
+use openvault_core::services::AppServices;
 
 use crate::components::cards::{movie_card, progress_movie_card};
 use crate::image_store::ImageStore;

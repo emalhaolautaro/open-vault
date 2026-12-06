@@ -3,9 +3,9 @@ use std::path::PathBuf;
 
 use iced::Task;
 use iced::widget::image;
-use kino_core::cache::{DEFAULT_CACHE_CAPACITY, ImageCache, extract_palette, vhs_asset_key};
-use kino_core::models::Movie;
-use kino_core::storage::{SessionDir, vhs_cache_dir};
+use openvault_core::cache::{DEFAULT_CACHE_CAPACITY, ImageCache, extract_palette, vhs_asset_key};
+use openvault_core::models::Movie;
+use openvault_core::storage::{SessionDir, vhs_cache_dir};
 
 use crate::message::Message;
 use crate::tasks;

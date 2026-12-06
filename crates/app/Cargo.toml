@@ -1,5 +1,5 @@
 [package]
-name = "kino-app"
+name = "openvault-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,4 +9,4 @@ workspace = true
 
 [dependencies]
 iced = { version = "0.14", features = ["svg", "image", "tokio"] }
-kino-core = { path = "../core" }
+openvault-core = { path = "../core" }

@@ -1,12 +1,12 @@
 use iced::Task;
-use kino_core::models::Movie;
+use openvault_core::models::Movie;
 
-use crate::app::KinoApp;
+use crate::app::OpenVaultApp;
 use crate::message::Message;
 use crate::screen::Screen;
 use crate::tasks;
 
-impl KinoApp {
+impl OpenVaultApp {
     pub(crate) fn save_config(&mut self) -> Task<Message> {
         match self.config.save() {
             Ok(()) => {

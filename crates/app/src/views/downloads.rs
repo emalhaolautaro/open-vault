@@ -1,7 +1,7 @@
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
-use kino_core::models::{DownloadItem, DownloadState};
-use kino_core::services::AppServices;
+use openvault_core::models::{DownloadItem, DownloadState};
+use openvault_core::services::AppServices;
 
 use crate::components::cards::{action_btn, progress_bar};
 use crate::components::icons::{Icon, icon};

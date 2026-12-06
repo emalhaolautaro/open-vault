@@ -1,7 +1,7 @@
-use crate::app::KinoApp;
+use crate::app::OpenVaultApp;
 use crate::screen::Screen;
 
-impl KinoApp {
+impl OpenVaultApp {
     pub(crate) fn open_player(&mut self, id: String) {
         if self.screen != Screen::Player {
             self.previous_screen = self.screen;

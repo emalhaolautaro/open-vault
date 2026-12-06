@@ -1,6 +1,6 @@
 use iced::Task;
-use kino_core::models::SearchFilter;
-use kino_core::providers::{TmdbClient, YtsClient, build_http_client, fetch_image_bytes};
+use openvault_core::models::SearchFilter;
+use openvault_core::providers::{TmdbClient, YtsClient, build_http_client, fetch_image_bytes};
 
 use crate::message::Message;
 
@@ -34,7 +34,7 @@ fn search_movies_page(
     tmdb_key: String,
     filter: SearchFilter,
     page: u32,
-    map: fn(Result<Vec<kino_core::models::Movie>, String>) -> Message,
+    map: fn(Result<Vec<openvault_core::models::Movie>, String>) -> Message,
 ) -> Task<Message> {
     Task::perform(
         async move {

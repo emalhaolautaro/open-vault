@@ -14,19 +14,19 @@ mod theme;
 mod views;
 
 use iced::{Size, Theme};
-use kino_core::services::AppServices;
+use openvault_core::services::AppServices;
 
-use crate::app::KinoApp;
+use crate::app::OpenVaultApp;
 
 fn main() -> iced::Result {
     iced::application(
-        || KinoApp::boot(AppServices::live_with_fallback()),
-        KinoApp::update,
-        KinoApp::view,
+        || OpenVaultApp::boot(AppServices::live_with_fallback()),
+        OpenVaultApp::update,
+        OpenVaultApp::view,
     )
-    .title(KinoApp::title)
-    .subscription(KinoApp::subscription)
-    .theme(|_: &KinoApp| Theme::Dark)
+    .title(OpenVaultApp::title)
+    .subscription(OpenVaultApp::subscription)
+    .theme(|_: &OpenVaultApp| Theme::Dark)
     .window_size(Size::new(1280.0, 800.0))
     .run()
 }

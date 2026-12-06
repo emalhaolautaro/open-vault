@@ -1,5 +1,5 @@
-use kino_core::models::{DownloadItem, DownloadState, SearchFilter, SortOrder, WatchProgress};
-use kino_core::services::AppServices;
+use openvault_core::models::{DownloadItem, DownloadState, SearchFilter, SortOrder, WatchProgress};
+use openvault_core::services::AppServices;
 
 #[test]
 fn catalog_search_filters_and_sorts() {

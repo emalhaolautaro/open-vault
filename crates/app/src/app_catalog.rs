@@ -1,12 +1,12 @@
 use iced::Task;
-use kino_core::models::{Movie, SearchFilter};
+use openvault_core::models::{Movie, SearchFilter};
 
-use crate::app::KinoApp;
+use crate::app::OpenVaultApp;
 use crate::message::Message;
 use crate::screen::Screen;
 use crate::tasks;
 
-impl KinoApp {
+impl OpenVaultApp {
     pub(crate) fn trigger_search(&mut self) -> Task<Message> {
         self.search_page = 1;
         self.loading_more_search = false;

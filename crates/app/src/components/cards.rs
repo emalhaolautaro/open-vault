@@ -1,6 +1,6 @@
 use iced::widget::{Space, button, column, container, image, row, stack, text};
 use iced::{Alignment, Color, ContentFit, Element, Length, Theme};
-use kino_core::models::{Movie, WatchProgress};
+use openvault_core::models::{Movie, WatchProgress};
 
 use crate::components::icons::{Icon, icon};
 use crate::message::Message;

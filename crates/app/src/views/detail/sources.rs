@@ -1,6 +1,6 @@
 use iced::widget::{button, column, container, row, text};
 use iced::{Element, Length};
-use kino_core::models::{Movie, SubtitleTrack};
+use openvault_core::models::{Movie, SubtitleTrack};
 
 use crate::message::Message;
 use crate::theme;

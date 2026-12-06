@@ -1,4 +1,4 @@
-use kino_core::models::{Movie, SortOrder};
+use openvault_core::models::{Movie, SortOrder};
 
 use crate::screen::Screen;
 

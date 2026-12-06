@@ -3,8 +3,8 @@ mod sources;
 
 use iced::widget::{Space, button, column, container, image, row, stack, text};
 use iced::{Alignment, ContentFit, Element, Length, Padding};
-use kino_core::models::Movie;
-use kino_core::services::AppServices;
+use openvault_core::models::Movie;
+use openvault_core::services::AppServices;
 
 use crate::components::icons::{Icon, icon};
 use crate::image_store::ImageStore;

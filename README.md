@@ -47,7 +47,7 @@ Built from scratch as a ground-up rewrite of an earlier Electron prototype, Ã˜PÎ
 ### Commands
 ```bash
 # Run the desktop app
-cargo run -p kino-app
+cargo run -p openvault-app
 
 # Run strict Clippy checks
 cargo clippy --workspace --all-targets -- -D warnings

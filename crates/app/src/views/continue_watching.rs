@@ -1,7 +1,7 @@
 use iced::widget::{Space, button, column, container, image, row, text};
 use iced::{Alignment, Element, Length};
-use kino_core::models::{Movie, WatchProgress};
-use kino_core::services::AppServices;
+use openvault_core::models::{Movie, WatchProgress};
+use openvault_core::services::AppServices;
 
 use crate::components::cards::{action_btn, progress_bar, progress_movie_card};
 use crate::components::icons::{Icon, icon};

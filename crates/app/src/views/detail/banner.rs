@@ -1,6 +1,6 @@
 use iced::widget::{Space, button, column, container, image, row, text};
 use iced::{Alignment, ContentFit, Element, Length};
-use kino_core::models::Movie;
+use openvault_core::models::Movie;
 
 use crate::components::cards::action_btn;
 use crate::components::icons::{Icon, icon};

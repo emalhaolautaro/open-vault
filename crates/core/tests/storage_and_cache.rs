@@ -1,9 +1,9 @@
 use image::{ImageFormat, Rgb, RgbImage};
-use kino_core::cache::{ImageCache, extract_palette, vhs_asset_key};
-use kino_core::models::{Movie, WatchProgress};
-use kino_core::ports::LibraryStore;
-use kino_core::storage::{FileSecretStore, SecretStore, SessionDir};
-use kino_core::store::JsonLibraryStore;
+use openvault_core::cache::{ImageCache, extract_palette, vhs_asset_key};
+use openvault_core::models::{Movie, WatchProgress};
+use openvault_core::ports::LibraryStore;
+use openvault_core::storage::{FileSecretStore, SecretStore, SessionDir};
+use openvault_core::store::JsonLibraryStore;
 use std::fs;
 use std::io::Cursor;
 use std::path::PathBuf;

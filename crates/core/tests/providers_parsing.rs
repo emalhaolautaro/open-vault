@@ -1,9 +1,9 @@
-use kino_core::models::{Movie, SearchFilter, SortOrder};
-use kino_core::providers::tmdb::{
+use openvault_core::models::{Movie, SearchFilter, SortOrder};
+use openvault_core::providers::tmdb::{
     TMDB_GENRES, apply_movie_details, filter_and_sort_movies, genre_id_to_name, genre_name_to_id,
     map_discover_sort, parse_find_response, parse_movie_details, parse_movie_list,
 };
-use kino_core::providers::yts::{parse_movies_response, parse_sources_for_imdb};
+use openvault_core::providers::yts::{parse_movies_response, parse_sources_for_imdb};
 
 #[test]
 fn yts_deserializes_sample_payload() {

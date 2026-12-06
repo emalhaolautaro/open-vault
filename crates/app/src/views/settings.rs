@@ -1,6 +1,6 @@
 use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length};
-use kino_core::config::AppConfig;
+use openvault_core::config::AppConfig;
 
 use crate::message::Message;
 use crate::theme;
