@@ -162,7 +162,7 @@ impl TorrentEngine {
             .map_err(|e| format!("Failed to delete torrent {id}: {e}"))
     }
 
-    fn get_handle(&self, id: usize) -> Result<Arc<librqbit::ManagedTorrent>, String> {
+    pub(crate) fn get_handle(&self, id: usize) -> Result<Arc<librqbit::ManagedTorrent>, String> {
         self.session
             .get(TorrentIdOrHash::Id(id))
             .ok_or_else(|| format!("Torrent {id} not found"))

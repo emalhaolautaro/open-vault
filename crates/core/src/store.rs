@@ -41,12 +41,6 @@ impl JsonLibraryStore {
         &self.path
     }
 
-    pub fn upsert_progress(&mut self, progress: WatchProgress) {
-        self.data.continue_watching.retain(|p| p.movie_id != progress.movie_id);
-        self.data.continue_watching.insert(0, progress);
-        self.persist();
-    }
-
     fn load_internal(path: PathBuf, vhs_dir: Option<PathBuf>) -> Self {
         let data = fs::read_to_string(&path)
             .ok()
@@ -104,6 +98,12 @@ impl LibraryStore for JsonLibraryStore {
 
     fn continue_watching(&self) -> Vec<WatchProgress> {
         self.data.continue_watching.clone()
+    }
+
+    fn upsert_progress(&mut self, progress: WatchProgress) {
+        self.data.continue_watching.retain(|p| p.movie_id != progress.movie_id);
+        self.data.continue_watching.insert(0, progress);
+        self.persist();
     }
 
     fn remove_progress(&mut self, movie_id: &str) {

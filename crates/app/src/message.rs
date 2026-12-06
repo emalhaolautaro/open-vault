@@ -4,6 +4,7 @@ use openvault_core::models::{DownloadItem, Movie, SortOrder, SubtitleTrack};
 use openvault_core::torrent::DownloadManager;
 
 use crate::screen::Screen;
+use crate::tasks_stream::StreamStartedPayload;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -45,6 +46,10 @@ pub enum Message {
     DownloadStarted(Result<DownloadItem, String>),
     DownloadActionDone(Result<String, String>),
     DownloadsTick,
+    StreamReady(Result<StreamStartedPayload, String>),
+    StreamStopped,
+    MpvTick,
+    MpvProgress(Option<(u64, u64)>),
     ImageLoaded {
         url: String,
         bytes: Result<Vec<u8>, String>,

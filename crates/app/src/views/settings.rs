@@ -33,7 +33,7 @@ pub fn view<'a>(config: &'a AppConfig, status_notice: Option<&'a str>) -> Elemen
             ),
             labeled_input(
                 "URL base de subtítulos",
-                "https://yifysubtitles.ch",
+                "https://opensubtitles-v3.strem.io",
                 &config.subtitles_api_url,
                 false,
                 Message::SubtitlesUrlChanged,

@@ -25,7 +25,7 @@ impl Default for AppConfig {
 
         Self {
             catalog_api_url: "https://movies-api.accel.li/api/v2".to_string(),
-            subtitles_api_url: "https://yifysubtitles.ch".to_string(),
+            subtitles_api_url: "https://yts-subs.com".to_string(),
             tmdb_api_key: String::new(),
             preferred_subtitle_lang: "Español (Latino)".to_string(),
             default_quality: "1080p".to_string(),

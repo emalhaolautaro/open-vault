@@ -9,6 +9,7 @@ use openvault_core::services::AppServices;
 use openvault_core::storage::SessionDir;
 use openvault_core::torrent::DownloadManager;
 
+use crate::app_player::ActivePlayback;
 use crate::image_store::ImageStore;
 use crate::message::Message;
 use crate::screen::Screen;
@@ -16,7 +17,8 @@ use crate::{tasks, tasks_downloads};
 
 pub struct OpenVaultApp {
     pub(crate) services: AppServices,
-    pub(crate) _session_dir: Option<SessionDir>,
+    pub(crate) session_dir: Option<SessionDir>,
+    pub(crate) active_playback: Option<ActivePlayback>,
     pub(crate) images: ImageStore,
     pub(crate) live_movies: Vec<Movie>,
     pub(crate) top_rated_movies: Vec<Movie>,
@@ -62,7 +64,8 @@ impl OpenVaultApp {
 
         let app = Self {
             services,
-            _session_dir: session_dir,
+            session_dir,
+            active_playback: None,
             images,
             live_movies: Vec::new(),
             top_rated_movies: Vec::new(),
@@ -109,12 +112,14 @@ impl OpenVaultApp {
             }) => Some(Message::ToggleFullscreen),
             _ => None,
         });
+        let mut subs = vec![keys];
         if self.has_active_downloads() {
-            let tick = iced::time::every(Duration::from_secs(1)).map(|_| Message::DownloadsTick);
-            Subscription::batch([keys, tick])
-        } else {
-            keys
+            subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::DownloadsTick));
         }
+        if self.active_playback.is_some() {
+            subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::MpvTick));
+        }
+        Subscription::batch(subs)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -124,7 +129,7 @@ impl OpenVaultApp {
             Message::ToggleSidebar => self.sidebar_collapsed = !self.sidebar_collapsed,
             Message::ToggleFullscreen => return self.toggle_fullscreen(),
             Message::OpenDetail(id) => return self.open_detail(id),
-            Message::OpenPlayer(id) => self.open_player(id),
+            Message::OpenPlayer(id) => return self.open_player(id),
             Message::SelectQuality(idx) => self.selected_quality_idx = idx,
             Message::ToggleFavorite(id) => return self.toggle_favorite(&id),
             Message::StartDownload(id) => return self.start_real_download(&id),
@@ -172,6 +177,10 @@ impl OpenVaultApp {
             Message::DownloadStarted(res) => return self.on_download_started(res),
             Message::DownloadActionDone(res) => return self.on_download_action_done(res),
             Message::DownloadsTick => return self.refresh_downloads_snapshot(),
+            Message::StreamReady(res) => return self.on_stream_ready(res),
+            Message::StreamStopped => {}
+            Message::MpvTick => return self.on_mpv_tick(),
+            Message::MpvProgress(progress) => self.on_mpv_progress(progress),
             Message::ImageLoaded { url, bytes, is_vhs, movie_id } => {
                 self.on_image_loaded(url, bytes, is_vhs, movie_id);
             }

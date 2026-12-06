@@ -5,6 +5,7 @@ pub mod magnet;
 mod range;
 pub mod security;
 pub mod server;
+pub mod stream;
 
 pub use downloads::DownloadManager;
 pub use engine::{
@@ -16,3 +17,4 @@ pub use security::{
     validate_info_hash,
 };
 pub use server::{LocalStreamServer, RangeError, parse_byte_range};
+pub use stream::{EphemeralStream, start_ephemeral_stream};

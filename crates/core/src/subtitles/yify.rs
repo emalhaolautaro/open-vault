@@ -4,7 +4,9 @@ use std::time::Duration;
 use reqwest::Url;
 
 use crate::subtitles::decode::{MAX_ZIP_BYTES, extract_srt_from_zip, sanitize_filename_segment};
-pub use crate::subtitles::yify_parse::{SubtitleEntry, parse_yify_html};
+pub use crate::subtitles::yify_parse::{
+    SubtitleEntry, parse_yify_html, parse_yify_html_for_format,
+};
 
 /// Validates that `target_url` uses `https://`, contains no embedded credentials,
 /// and matches the exact host and port of `base_url` (prevents SSRF).
@@ -28,7 +30,9 @@ pub fn validate_download_url(base_url: &str, target_url: &str) -> Result<(), Str
         .filter(|h| !h.is_empty())
         .ok_or_else(|| "target URL is missing a host".to_string())?;
 
-    if !base_host.eq_ignore_ascii_case(target_host)
+    let same_host = base_host.eq_ignore_ascii_case(target_host);
+    let sub_cdn_host = target_host.eq_ignore_ascii_case(&format!("subtitles.{base_host}"));
+    if (!same_host && !sub_cdn_host)
         || base.port_or_known_default() != target.port_or_known_default()
     {
         return Err(format!(
@@ -75,6 +79,14 @@ impl YifySubtitleClient {
     }
 
     pub async fn list_for_imdb(&self, imdb_code: &str) -> Result<Vec<SubtitleEntry>, String> {
+        self.list_for_imdb_with_format(imdb_code, None).await
+    }
+
+    pub async fn list_for_imdb_with_format(
+        &self,
+        imdb_code: &str,
+        movie_format: Option<&str>,
+    ) -> Result<Vec<SubtitleEntry>, String> {
         let safe_imdb = sanitize_filename_segment(imdb_code)?;
         let url = format!("{}/movie-imdb/{safe_imdb}", self.base_url);
         validate_download_url(&self.base_url, &url)?;
@@ -93,7 +105,7 @@ impl YifySubtitleClient {
             .text()
             .await
             .map_err(|e| format!("failed to read subtitle HTML: {e}"))?;
-        Ok(parse_yify_html(&html, &self.base_url))
+        Ok(parse_yify_html_for_format(&html, &self.base_url, movie_format))
     }
 
     pub async fn download_srt(&self, download_url: &str) -> Result<String, String> {

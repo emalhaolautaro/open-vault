@@ -59,7 +59,7 @@ pub fn download_movie_subtitles(
                 &imdb_code,
                 &target_dir,
                 &video_stem,
-                12,
+                openvault_core::subtitles::MAX_SUBTITLE_LANGUAGES,
             )
             .await
             .map(|count| format!("Subtítulos descargados ({count} idiomas)"))

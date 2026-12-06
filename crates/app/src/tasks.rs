@@ -1,7 +1,7 @@
 use iced::Task;
 use openvault_core::models::{SearchFilter, SubtitleTrack};
 use openvault_core::providers::{TmdbClient, YtsClient, build_http_client, fetch_image_bytes};
-use openvault_core::subtitles::YifySubtitleClient;
+use openvault_core::subtitles::list_subtitles_for_imdb;
 
 use crate::message::Message;
 
@@ -69,18 +69,26 @@ pub fn fetch_movie_details(
                 movie.sources = sources;
             }
             let subtitles = if !movie.imdb_code.trim().is_empty()
-                && !subtitles_api_url.trim().is_empty()
-                && let Ok(sub_client) = YifySubtitleClient::new(&subtitles_api_url)
-                && let Ok(entries) = sub_client.list_for_imdb(&movie.imdb_code).await
+                && let Ok(entries) = list_subtitles_for_imdb(&subtitles_api_url, &movie.imdb_code).await
             {
                 entries
                     .into_iter()
                     .enumerate()
-                    .map(|(idx, entry)| SubtitleTrack {
-                        id: entry.id,
-                        language: entry.language,
-                        source: "YIFY".to_string(),
-                        active: idx == 0,
+                    .map(|(idx, entry)| {
+                        let lower_url = entry.download_url.to_ascii_lowercase();
+                        let source = if lower_url.contains("strem.io")
+                            || lower_url.contains("opensubtitles")
+                        {
+                            "OpenSubtitles"
+                        } else {
+                            "YIFY"
+                        };
+                        SubtitleTrack {
+                            id: entry.id,
+                            language: entry.language,
+                            source: source.to_string(),
+                            active: idx == 0,
+                        }
                     })
                     .collect()
             } else {

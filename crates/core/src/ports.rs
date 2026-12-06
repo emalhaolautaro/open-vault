@@ -22,6 +22,7 @@ pub trait LibraryStore: Send + Sync {
     ) {
     }
     fn continue_watching(&self) -> Vec<WatchProgress>;
+    fn upsert_progress(&mut self, progress: WatchProgress);
     fn remove_progress(&mut self, movie_id: &str);
     fn clear_history(&mut self);
 }

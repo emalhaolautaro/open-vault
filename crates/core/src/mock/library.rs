@@ -53,6 +53,11 @@ impl LibraryStore for MockLibraryStore {
         self.progress.clone()
     }
 
+    fn upsert_progress(&mut self, progress: WatchProgress) {
+        self.progress.retain(|p| p.movie_id != progress.movie_id);
+        self.progress.insert(0, progress);
+    }
+
     fn remove_progress(&mut self, movie_id: &str) {
         self.progress.retain(|p| p.movie_id != movie_id);
     }

@@ -12,6 +12,7 @@ mod message;
 mod screen;
 mod tasks;
 mod tasks_downloads;
+mod tasks_stream;
 mod theme;
 mod views;
 
