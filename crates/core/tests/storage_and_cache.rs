@@ -2,7 +2,9 @@ use image::{ImageFormat, Rgb, RgbImage};
 use openvault_core::cache::{ImageCache, extract_palette, vhs_asset_key};
 use openvault_core::models::{Movie, WatchProgress};
 use openvault_core::ports::LibraryStore;
-use openvault_core::storage::{FileSecretStore, SecretStore, SessionDir};
+use openvault_core::storage::{
+    FileSecretStore, SecretStore, SessionDir, atomic_write, ephemeral_streams_dir, vhs_cache_dir,
+};
 use openvault_core::store::JsonLibraryStore;
 use std::fs;
 use std::io::Cursor;
@@ -37,7 +39,7 @@ fn sample_movie(id: &str) -> Movie {
 }
 
 #[test]
-fn session_dir_creates_and_cleans_up_on_drop() {
+fn session_dir_creates_0700_and_cleans_up_on_drop() {
     let dir_path = unique_temp_path("session");
     {
         let session = SessionDir::new_at(dir_path.clone()).expect("session dir should be created");
@@ -47,13 +49,40 @@ fn session_dir_creates_and_cleans_up_on_drop() {
         assert!(marker.exists());
     }
     assert!(!dir_path.exists(), "session dir must be removed on drop");
+
+    let auto_session = SessionDir::new().expect("tempdir-backed session dir");
+    let auto_path = auto_session.path().to_path_buf();
+    assert!(auto_path.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&auto_path).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+    drop(auto_session);
+    assert!(!auto_path.exists());
 }
 
 #[test]
-fn file_secret_store_roundtrip() {
-    let root = unique_temp_path("secrets");
-    let store = FileSecretStore::new_at(root.join("secrets.json"));
+fn streams_and_vhs_dirs_avoid_tmpfs() {
+    if let Some(streams) = ephemeral_streams_dir() {
+        assert!(!streams.starts_with(std::env::temp_dir()));
+        assert!(streams.ends_with("open-vault/streams"));
+    }
+    if let Some(vhs) = vhs_cache_dir() {
+        assert!(!vhs.starts_with(std::env::temp_dir()));
+        assert!(vhs.ends_with("open-vault/vhs-cache"));
+    }
+}
 
+#[test]
+fn atomic_write_and_file_secret_store_enforce_0600() {
+    let root = unique_temp_path("secrets");
+    let secret_file = root.join("nested").join("token.json");
+    atomic_write(&secret_file, b"{\"k\":\"v\"}", true).expect("atomic write restricted");
+    assert_eq!(fs::read_to_string(&secret_file).expect("read").as_str(), "{\"k\":\"v\"}");
+
+    let store = FileSecretStore::new_at(root.join("secrets.json"));
     assert_eq!(store.get("tmdb_api_key"), None);
     store.set("tmdb_api_key", "abc123").expect("set secret");
     assert_eq!(store.get("tmdb_api_key").as_deref(), Some("abc123"));
@@ -61,8 +90,10 @@ fn file_secret_store_roundtrip() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(store.path()).expect("metadata").permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        let mode1 = fs::metadata(&secret_file).expect("meta1").permissions().mode() & 0o777;
+        let mode2 = fs::metadata(store.path()).expect("meta2").permissions().mode() & 0o777;
+        assert_eq!(mode1, 0o600);
+        assert_eq!(mode2, 0o600);
     }
 
     store.delete("tmdb_api_key").expect("delete secret");

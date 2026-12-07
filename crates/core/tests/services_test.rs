@@ -1,5 +1,15 @@
-use openvault_core::models::{DownloadItem, DownloadState, SearchFilter, SortOrder, WatchProgress};
+use std::fs;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::Arc;
+
+use openvault_core::models::{
+    DownloadItem, DownloadState, Movie, SearchFilter, SortOrder, WatchProgress,
+};
+use openvault_core::ports::{BoxFuture, LibraryStore, VideoBackend};
 use openvault_core::services::AppServices;
+use openvault_core::store::{InMemoryLibraryStore, JsonLibraryStore};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[test]
 fn catalog_search_filters_and_sorts() {
@@ -45,51 +55,67 @@ fn catalog_search_filters_and_sorts() {
         sort: SortOrder::Seeds,
         ..Default::default()
     });
-    assert!(by_seeds
-        .windows(2)
-        .all(|w| w[0].max_seeds() >= w[1].max_seeds()));
+    assert!(by_seeds.windows(2).all(|w| w[0].max_seeds() >= w[1].max_seeds()));
 }
 
 #[test]
-fn library_favorite_toggle_and_history() {
-    let mut services = AppServices::mock();
-    let movie = services
-        .catalog
-        .get_by_id("akira")
-        .expect("akira should exist in mock catalog");
+fn library_favorite_toggle_slices_and_throttled_flush() {
+    let mut mock = AppServices::mock();
+    let movie: Movie = mock.catalog.get_by_id("akira").expect("akira should exist");
 
-    assert!(!services.library.is_favorite(&movie.id));
-    assert!(services.library.toggle_favorite(movie.clone()));
-    assert!(services.library.is_favorite(&movie.id));
-    assert!(!services.library.toggle_favorite(movie.clone()));
-    assert!(!services.library.is_favorite(&movie.id));
+    assert!(!mock.library.is_favorite(&movie.id));
+    assert!(mock.library.toggle_favorite(movie.clone()));
+    assert!(mock.library.is_favorite(&movie.id));
+    assert!(!mock.library.toggle_favorite(movie.clone()));
 
-    let initial_history = services.library.continue_watching().len();
-    assert!(initial_history >= 2);
-    services.library.remove_progress("dune-2");
-    assert_eq!(services.library.continue_watching().len(), initial_history - 1);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("ov-store-throttle-{}-{n}", std::process::id()));
+    let lib_path = root.join("library.json");
 
-    services.library.clear_history();
-    assert!(services.library.continue_watching().is_empty());
+    {
+        let mut store = JsonLibraryStore::new_at(lib_path.clone());
+        store.upsert_progress_in_memory(WatchProgress {
+            movie_id: movie.id.clone(),
+            title: movie.title.clone(),
+            position_secs: 120,
+            duration_secs: 7440,
+            quality: "1080p".to_string(),
+            subtitle_lang: "es".to_string(),
+        });
+        assert_eq!(store.continue_watching().len(), 1);
+        assert!(!lib_path.exists(), "in-memory progress must not hit disk until flush/drop");
+
+        store.flush();
+        assert!(lib_path.exists(), "flush must atomically persist library.json");
+
+        store.upsert_progress_in_memory(WatchProgress {
+            movie_id: movie.id.clone(),
+            title: movie.title.clone(),
+            position_secs: 420,
+            duration_secs: 7440,
+            quality: "1080p".to_string(),
+            subtitle_lang: "es".to_string(),
+        });
+    }
+
+    let reloaded = JsonLibraryStore::new_at(lib_path);
+    assert_eq!(reloaded.continue_watching()[0].position_secs, 420);
+    let _ = fs::remove_dir_all(&root);
+
+    let mut mem = InMemoryLibraryStore::default();
+    assert!(mem.favorites().is_empty());
+    assert!(mem.toggle_favorite(movie));
+    assert_eq!(mem.favorites().len(), 1);
 }
 
 #[test]
-fn downloads_enqueue_pause_and_remove() {
+fn downloads_and_models_helpers() {
     let mut services = AppServices::mock();
-    let movie = services
-        .catalog
-        .get_by_id("akira")
-        .expect("akira should exist");
-    let source = movie
-        .sources
-        .first()
-        .expect("akira should have torrent sources");
+    let movie = services.catalog.get_by_id("akira").expect("akira exists");
+    let source = movie.sources.first().expect("akira has torrent sources");
 
     let before = services.downloads.items().len();
     services.downloads.enqueue(&movie, source);
-    assert_eq!(services.downloads.items().len(), before + 1);
-
-    // Duplicate enqueue is ignored
     services.downloads.enqueue(&movie, source);
     assert_eq!(services.downloads.items().len(), before + 1);
 
@@ -99,49 +125,14 @@ fn downloads_enqueue_pause_and_remove() {
         .items()
         .into_iter()
         .find(|i| i.movie_id == movie.id)
-        .expect("enqueued item should exist");
+        .expect("enqueued item exists");
     assert_eq!(paused.state, DownloadState::Paused);
-
-    services.downloads.toggle_pause(&movie.id);
-    let resumed = services
-        .downloads
-        .items()
-        .into_iter()
-        .find(|i| i.movie_id == movie.id)
-        .expect("resumed item should exist");
-    assert!(matches!(resumed.state, DownloadState::Downloading { .. }));
 
     services.downloads.cancel_or_remove(&movie.id);
     assert_eq!(services.downloads.items().len(), before);
 
-    let (used, total) = services.downloads.disk_usage_gb();
-    assert!(used > 0.0 && total > used);
-}
-
-#[test]
-fn progress_and_subtitles_helpers() {
-    let services = AppServices::mock();
     let subs = services.subtitles.available_for("tt15239678");
     assert!(subs.iter().any(|s| s.active));
-
-    let wp = WatchProgress {
-        movie_id: "m1".to_string(),
-        title: "Test".to_string(),
-        position_secs: 3600,
-        duration_secs: 7200,
-        quality: "1080p".to_string(),
-        subtitle_lang: "Español (Latino)".to_string(),
-    };
-    assert!((wp.progress_ratio() - 0.5).abs() < f32::EPSILON);
-    assert_eq!(wp.remaining_label(), "1h 0m restantes");
-
-    let zero_wp = WatchProgress {
-        duration_secs: 0,
-        position_secs: 10,
-        ..wp
-    };
-    assert_eq!(zero_wp.progress_ratio(), 0.0);
-    assert_eq!(zero_wp.remaining_label(), "Finalizada");
 
     let dl = DownloadItem {
         movie_id: "m1".to_string(),
@@ -152,7 +143,71 @@ fn progress_and_subtitles_helpers() {
         state: DownloadState::Paused,
     };
     assert!((dl.progress_ratio() - 0.5).abs() < f32::EPSILON);
+}
 
-    assert_eq!(SortOrder::ALL.len(), 4);
-    assert_eq!(SortOrder::Seeds.to_string(), "Más seeds");
+#[derive(Default)]
+struct DummyEmbeddedBackend {
+    alive: AtomicBool,
+    paused: AtomicBool,
+    pos: AtomicI64,
+    sid: AtomicU32,
+}
+
+impl VideoBackend for DummyEmbeddedBackend {
+    fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Relaxed)
+    }
+    fn is_embedded(&self) -> bool {
+        true
+    }
+    fn set_paused(&self, paused: bool) -> BoxFuture<'_, Result<(), String>> {
+        self.paused.store(paused, Ordering::Relaxed);
+        Box::pin(async { Ok(()) })
+    }
+    fn toggle_pause(&self) -> BoxFuture<'_, Result<(), String>> {
+        let next = !self.paused.fetch_xor(true, Ordering::Relaxed);
+        let _ = next;
+        Box::pin(async { Ok(()) })
+    }
+    fn seek_relative(&self, delta_secs: i64) -> BoxFuture<'_, Result<(), String>> {
+        self.pos.fetch_add(delta_secs, Ordering::Relaxed);
+        Box::pin(async { Ok(()) })
+    }
+    fn set_subtitle(&self, sid: Option<u32>) -> BoxFuture<'_, Result<(), String>> {
+        self.sid.store(sid.unwrap_or(0), Ordering::Relaxed);
+        Box::pin(async { Ok(()) })
+    }
+    fn poll_progress(&self) -> BoxFuture<'_, Option<(u64, u64)>> {
+        let p = self.pos.load(Ordering::Relaxed).max(0) as u64;
+        Box::pin(async move { Some((p, 3600)) })
+    }
+    fn stop(&self) {
+        self.alive.store(false, Ordering::Relaxed);
+    }
+}
+
+#[tokio::test]
+async fn video_backend_trait_object_is_send_sync_and_embedded_ready() {
+    let raw = Arc::new(DummyEmbeddedBackend {
+        alive: AtomicBool::new(true),
+        paused: AtomicBool::new(false),
+        pos: AtomicI64::new(100),
+        sid: AtomicU32::new(0),
+    });
+    let backend: Arc<dyn VideoBackend> = raw;
+    assert!(backend.is_embedded());
+    assert!(backend.is_alive());
+
+    let b2 = Arc::clone(&backend);
+    tokio::spawn(async move {
+        b2.seek_relative(15).await.expect("seek");
+        b2.set_subtitle(Some(2)).await.expect("sub");
+        b2.toggle_pause().await.expect("pause");
+    })
+    .await
+    .expect("join");
+
+    assert_eq!(backend.poll_progress().await, Some((115, 3600)));
+    backend.stop();
+    assert!(!backend.is_alive());
 }

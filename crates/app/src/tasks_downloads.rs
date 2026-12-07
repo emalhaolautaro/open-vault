@@ -2,7 +2,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use iced::Task;
+use openvault_core::HttpClient;
 use openvault_core::models::{Movie, TorrentSource};
+use openvault_core::subtitles::MAX_SUBTITLE_LANGUAGES;
+use openvault_core::subtitles::batch::download_all_for_movie_with_client;
 use openvault_core::torrent::DownloadManager;
 
 use crate::message::Message;
@@ -47,6 +50,7 @@ pub fn release_torrent(mgr: Arc<DownloadManager>, id: usize) -> Task<Message> {
 }
 
 pub fn download_movie_subtitles(
+    http: HttpClient,
     base_url: String,
     imdb_code: String,
     target_dir: PathBuf,
@@ -54,12 +58,13 @@ pub fn download_movie_subtitles(
 ) -> Task<Message> {
     Task::perform(
         async move {
-            openvault_core::subtitles::download_all_for_movie(
+            download_all_for_movie_with_client(
+                &http,
                 &base_url,
                 &imdb_code,
                 &target_dir,
                 &video_stem,
-                openvault_core::subtitles::MAX_SUBTITLE_LANGUAGES,
+                MAX_SUBTITLE_LANGUAGES,
             )
             .await
             .map(|count| format!("Subtítulos descargados ({count} idiomas)"))

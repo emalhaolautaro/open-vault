@@ -159,8 +159,8 @@ fn maps_yify_language_names_to_clean_codes() {
     assert_eq!(language_code("Italian"), "it");
     assert_eq!(language_code("Japanese"), "ja");
     assert_eq!(language_code("Korean"), "ko");
-    assert_eq!(language_code("Arabic"), "arabic");
-    assert_eq!(language_code("Chinese (Simplified)"), "chinese__simplified");
+    assert_eq!(language_code("Arabic"), "ar");
+    assert_eq!(language_code("Chinese (Simplified)"), "zh");
     assert_eq!(language_code("   "), "und");
     assert!(sanitize_filename_segment(&language_code("Chinese (Simplified)")).is_ok());
 }
@@ -181,7 +181,7 @@ fn parses_opensubtitles_json_deduplicates_and_orders_es_then_en() {
 
     let entries = parse_opensubtitles_json(json).expect("valid opensubtitles json");
     let langs: Vec<&str> = entries.iter().map(|e| e.language.as_str()).collect();
-    assert_eq!(langs, vec!["Spanish", "English", "Ara", "French", "Portuguese"]);
+    assert_eq!(langs, vec!["Spanish", "English", "Arabic", "French", "Portuguese"]);
     assert_eq!(entries[0].id, "5");
     assert_eq!(entries[0].download_url, "https://subs5.strem.io/spa/5.srt");
     assert_eq!(entries[1].id, "2");

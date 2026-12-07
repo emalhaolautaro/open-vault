@@ -1,5 +1,7 @@
 use crate::models::{Movie, SearchFilter};
-use crate::providers::build_http_client;
+use crate::providers::{
+    build_http_client, validate_https_public_url, validate_imdb_code, validate_tmdb_id,
+};
 pub use crate::providers::tmdb_parse::{
     TMDB_GENRES, apply_movie_details, filter_and_sort_movies, genre_id_to_name, genre_name_to_id,
     map_discover_sort, parse_find_response, parse_movie_details, parse_movie_list,
@@ -16,7 +18,11 @@ pub struct TmdbClient {
 
 impl TmdbClient {
     pub fn new(api_key: impl Into<String>) -> Result<Self, String> {
-        Ok(Self::with_client(api_key, TMDB_DEFAULT_BASE_URL, build_http_client()?))
+        Ok(Self::with_shared_client(api_key, build_http_client()?))
+    }
+
+    pub fn with_shared_client(api_key: impl Into<String>, client: reqwest::Client) -> Self {
+        Self::with_client(api_key, TMDB_DEFAULT_BASE_URL, client)
     }
 
     pub fn with_client(
@@ -26,9 +32,18 @@ impl TmdbClient {
     ) -> Self {
         Self {
             api_key: api_key.into().trim().to_string(),
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            base_url: base_url.into().trim().trim_end_matches('/').to_string(),
             client,
         }
+    }
+
+    pub fn new_checked(
+        api_key: impl Into<String>,
+        base_url: &str,
+        client: reqwest::Client,
+    ) -> Result<Self, String> {
+        let clean = validate_https_public_url(base_url)?;
+        Ok(Self::with_client(api_key, clean.as_str(), client))
     }
 
     pub async fn fetch_trending(&self) -> Result<Vec<Movie>, String> {
@@ -86,10 +101,7 @@ impl TmdbClient {
 
     pub async fn fetch_movie_details(&self, tmdb_id: &str) -> Result<Movie, String> {
         self.require_key()?;
-        let id = tmdb_id.trim();
-        if id.is_empty() {
-            return Err("TMDB movie ID is empty".to_string());
-        }
+        let id = validate_tmdb_id(tmdb_id)?;
         let url = format!("{}/movie/{id}", self.base_url);
         let body = self
             .get_text(&url, &[("language", "es-AR"), ("append_to_response", "credits,external_ids")])
@@ -106,11 +118,8 @@ impl TmdbClient {
 
     pub async fn enrich_movie(&self, movie: &mut Movie) -> Result<(), String> {
         self.require_key()?;
-        if movie.imdb_code.trim().is_empty() {
-            return Err("Movie has no IMDb code".to_string());
-        }
-
-        let find_url = format!("{}/find/{}", self.base_url, movie.imdb_code.trim());
+        let imdb = validate_imdb_code(&movie.imdb_code)?;
+        let find_url = format!("{}/find/{imdb}", self.base_url);
         let find_body = self
             .get_text(&find_url, &[("external_source", "imdb_id"), ("language", "es-AR")])
             .await?;
@@ -118,8 +127,9 @@ impl TmdbClient {
         let Some(tmdb_id) = parse_find_response(&find_body)? else {
             return Ok(());
         };
-
-        let detail_url = format!("{}/movie/{tmdb_id}", self.base_url);
+        let id_str = tmdb_id.to_string();
+        let valid_id = validate_tmdb_id(&id_str)?;
+        let detail_url = format!("{}/movie/{valid_id}", self.base_url);
         let detail_body = self
             .get_text(
                 &detail_url,

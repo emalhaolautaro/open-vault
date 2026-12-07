@@ -1,26 +1,34 @@
-use image::imageops::FilterType;
-use std::collections::{HashMap, VecDeque};
 use std::fs;
+use std::io::Cursor;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
+use bytes::Bytes;
+use image::ImageFormat;
+use image::imageops::FilterType;
+use lru::LruCache;
+
 pub const DEFAULT_CACHE_CAPACITY: usize = 50;
+const VHS_MAX_WIDTH: u32 = 300;
+const VHS_MAX_HEIGHT: u32 = 450;
 
 pub struct ImageCache {
-    ephemeral_dir: PathBuf,
     vhs_dir: PathBuf,
     max_entries: usize,
-    entries: HashMap<String, Vec<u8>>,
-    order: VecDeque<String>,
+    entries: LruCache<String, Bytes>,
 }
 
 impl ImageCache {
-    pub fn new(ephemeral_dir: PathBuf, vhs_dir: PathBuf, max_entries: usize) -> Self {
+    pub fn new(_ephemeral_dir: PathBuf, vhs_dir: PathBuf, max_entries: usize) -> Self {
+        Self::with_vhs_dir(vhs_dir, max_entries)
+    }
+
+    pub fn with_vhs_dir(vhs_dir: PathBuf, max_entries: usize) -> Self {
+        let cap = NonZeroUsize::new(max_entries.max(1)).unwrap_or(NonZeroUsize::MIN);
         Self {
-            ephemeral_dir,
             vhs_dir,
-            max_entries: max_entries.max(1),
-            entries: HashMap::new(),
-            order: VecDeque::new(),
+            max_entries: cap.get(),
+            entries: LruCache::new(cap),
         }
     }
 
@@ -37,58 +45,50 @@ impl ImageCache {
     }
 
     pub fn contains_in_memory(&self, key: &str) -> bool {
-        self.entries.contains_key(key)
+        self.entries.contains(key)
     }
 
-    pub fn get(&mut self, key: &str) -> Option<Vec<u8>> {
+    pub fn peek(&self, key: &str) -> Option<&Bytes> {
+        self.entries.peek(key)
+    }
+
+    pub fn get(&mut self, key: &str) -> Option<Bytes> {
         if let Some(bytes) = self.entries.get(key).cloned() {
-            self.touch_key(key);
             return Some(bytes);
         }
         let safe = sanitize_key(key);
-        let disk_bytes = read_disk_entry(&self.vhs_dir, &safe)
-            .or_else(|| read_disk_entry(&self.ephemeral_dir, &safe))?;
-        self.insert_memory(key.to_string(), disk_bytes.clone());
+        let disk_bytes = read_vhs_entry(&self.vhs_dir, &safe)?;
+        self.entries.put(key.to_string(), disk_bytes.clone());
         Some(disk_bytes)
     }
 
-    pub fn insert_ephemeral(&mut self, key: &str, bytes: Vec<u8>) {
-        write_disk_entry(&self.ephemeral_dir, &sanitize_key(key), &bytes);
-        self.insert_memory(key.to_string(), bytes);
+    pub fn insert_ephemeral(&mut self, key: &str, bytes: impl Into<Bytes>) {
+        self.entries.put(key.to_string(), bytes.into());
     }
 
-    pub fn insert_vhs(&mut self, movie_id: &str, kind: &str, bytes: Vec<u8>) {
+    pub fn insert_vhs(&mut self, movie_id: &str, kind: &str, bytes: impl Into<Bytes>) -> Bytes {
         let key = vhs_asset_key(movie_id, kind);
-        write_disk_entry(&self.vhs_dir, &key, &bytes);
-        self.insert_memory(key, bytes);
+        let raw = bytes.into();
+        let stored = encode_vhs_webp(&raw)
+            .map(Bytes::from)
+            .unwrap_or(raw);
+        write_vhs_entry(&self.vhs_dir, &key, &stored);
+        self.entries.put(key, stored.clone());
+        stored
     }
 
     pub fn remove_vhs_movie(&mut self, movie_id: &str) {
         let prefix = format!("{}_", sanitize_key(movie_id));
-        self.entries.retain(|k, _| !k.starts_with(&prefix));
-        self.order.retain(|k| !k.starts_with(&prefix));
+        let keys: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|&(k, _)| k.starts_with(&prefix))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in keys {
+            self.entries.pop(&key);
+        }
         remove_vhs_files(&self.vhs_dir, movie_id);
-    }
-
-    fn insert_memory(&mut self, key: String, bytes: Vec<u8>) {
-        if self.entries.contains_key(&key) {
-            self.entries.insert(key.clone(), bytes);
-            self.touch_key(&key);
-            return;
-        }
-        while self.entries.len() >= self.max_entries {
-            let Some(oldest) = self.order.pop_front() else { break };
-            self.entries.remove(&oldest);
-        }
-        self.order.push_back(key.clone());
-        self.entries.insert(key, bytes);
-    }
-
-    fn touch_key(&mut self, key: &str) {
-        if let Some(pos) = self.order.iter().position(|k| k == key) {
-            self.order.remove(pos);
-        }
-        self.order.push_back(key.to_string());
     }
 }
 
@@ -98,12 +98,12 @@ pub fn vhs_asset_key(movie_id: &str, kind: &str) -> String {
 
 pub fn remove_vhs_files(vhs_dir: &Path, movie_id: &str) {
     let prefix = format!("{}_", sanitize_key(movie_id));
-    let exact = format!("{}.img", sanitize_key(movie_id));
+    let legacy = format!("{}.img", sanitize_key(movie_id));
     let Ok(entries) = fs::read_dir(vhs_dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
         if let Some(s) = name.to_str()
-            && (s.starts_with(&prefix) || s == exact)
+            && (s.starts_with(&prefix) || s == legacy)
         {
             let _ = fs::remove_file(entry.path());
         }
@@ -135,18 +135,30 @@ pub fn extract_palette(bytes: &[u8]) -> Option<([u8; 3], [u8; 3])> {
     Some((primary, if best_score > 16 { best_accent } else { primary }))
 }
 
+fn encode_vhs_webp(bytes: &[u8]) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let resized = img.resize(VHS_MAX_WIDTH, VHS_MAX_HEIGHT, FilterType::Triangle);
+    let mut out = Cursor::new(Vec::new());
+    resized.write_to(&mut out, ImageFormat::WebP).ok()?;
+    Some(out.into_inner())
+}
+
 fn sanitize_key(raw: &str) -> String {
     raw.chars()
+        .take(120)
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect()
 }
 
-fn read_disk_entry(dir: &Path, safe_key: &str) -> Option<Vec<u8>> {
-    fs::read(dir.join(format!("{safe_key}.img"))).ok()
+fn read_vhs_entry(dir: &Path, safe_key: &str) -> Option<Bytes> {
+    fs::read(dir.join(format!("{safe_key}.webp")))
+        .or_else(|_| fs::read(dir.join(format!("{safe_key}.img"))))
+        .ok()
+        .map(Bytes::from)
 }
 
-fn write_disk_entry(dir: &Path, safe_key: &str, bytes: &[u8]) {
+fn write_vhs_entry(dir: &Path, safe_key: &str, bytes: &[u8]) {
     if fs::create_dir_all(dir).is_ok() {
-        let _ = fs::write(dir.join(format!("{safe_key}.img")), bytes);
+        let _ = crate::storage::atomic_write(&dir.join(format!("{safe_key}.webp")), bytes, false);
     }
 }

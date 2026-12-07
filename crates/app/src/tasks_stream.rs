@@ -4,11 +4,15 @@ use std::process::Command;
 use std::sync::Arc;
 
 use iced::Task;
+use openvault_core::HttpClient;
 use openvault_core::models::{Movie, TorrentSource};
-use openvault_core::player::{find_local_subtitles, query_mpv_progress};
+use openvault_core::player::find_local_subtitles;
 use openvault_core::providers::{TmdbClient, YtsClient};
-use openvault_core::subtitles::download_stream_subtitles;
-use openvault_core::torrent::{EphemeralStream, sanitize_movie_id, start_ephemeral_stream};
+use openvault_core::storage::ephemeral_streams_dir;
+use openvault_core::subtitles::batch::download_stream_subtitles_with_client;
+use openvault_core::torrent::{
+    EphemeralStream, TorrentEngine, sanitize_movie_id, start_ephemeral_stream,
+};
 use tokio::sync::Mutex;
 
 use crate::message::Message;
@@ -21,6 +25,7 @@ pub struct StreamStartedPayload {
     pub stream: Arc<Mutex<Option<EphemeralStream>>>,
     pub subtitle_paths: Vec<PathBuf>,
     pub url: String,
+    pub auth_token: Option<String>,
     pub start_secs: u64,
 }
 
@@ -33,11 +38,13 @@ impl fmt::Debug for StreamStartedPayload {
             .field("subtitle_paths", &self.subtitle_paths)
             .field("url", &self.url)
             .field("start_secs", &self.start_secs)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 pub struct StreamRequest {
+    pub http: HttpClient,
+    pub engine: Option<Arc<TorrentEngine>>,
     pub session_path: PathBuf,
     pub tmdb_api_key: String,
     pub torrent_api_url: String,
@@ -53,20 +60,32 @@ pub fn start_instant_stream(req: StreamRequest) -> Task<Message> {
             let mut movie = req.movie;
             let source = match req.preferred_source {
                 Some(src) => src,
-                None => resolve_best_source(&mut movie, &req.tmdb_api_key, &req.torrent_api_url).await?,
+                None => {
+                    resolve_best_source(
+                        &req.http,
+                        &mut movie,
+                        &req.tmdb_api_key,
+                        &req.torrent_api_url,
+                    )
+                    .await?
+                }
             };
-            let stream = start_ephemeral_stream(
-                &req.session_path,
-                &movie.id,
-                &source.info_hash,
-                &movie.title,
-            )
-            .await?;
+            let engine = match req.engine {
+                Some(shared) => shared,
+                None => {
+                    let base = ephemeral_streams_dir()
+                        .unwrap_or_else(|| req.session_path.join("streams"));
+                    Arc::new(TorrentEngine::new(base).await?)
+                }
+            };
+            let stream =
+                start_ephemeral_stream(engine, &movie.id, &source.info_hash, &movie.title).await?;
 
             let safe_id = sanitize_movie_id(&movie.id).unwrap_or_else(|_| "movie".to_string());
             let subs_dir = req.session_path.join("subs").join(&safe_id);
             if !movie.imdb_code.trim().is_empty() {
-                let _ = download_stream_subtitles(
+                let _ = download_stream_subtitles_with_client(
+                    &req.http,
                     &req.subtitles_api_url,
                     &movie.imdb_code,
                     stream.video_hash(),
@@ -78,6 +97,7 @@ pub fn start_instant_stream(req: StreamRequest) -> Task<Message> {
             }
             let subtitle_paths = find_local_subtitles(&subs_dir.join("stream.mkv"));
             let url = stream.url().to_string();
+            let auth_token = stream.auth_token().map(str::to_string);
 
             Ok(StreamStartedPayload {
                 movie_id: movie.id,
@@ -86,6 +106,7 @@ pub fn start_instant_stream(req: StreamRequest) -> Task<Message> {
                 stream: Arc::new(Mutex::new(Some(stream))),
                 subtitle_paths,
                 url,
+                auth_token,
                 start_secs: req.start_secs,
             })
         },
@@ -94,16 +115,16 @@ pub fn start_instant_stream(req: StreamRequest) -> Task<Message> {
 }
 
 async fn resolve_best_source(
+    http: &HttpClient,
     movie: &mut Movie,
     tmdb_key: &str,
     torrent_api_url: &str,
 ) -> Result<TorrentSource, String> {
-    if movie.imdb_code.trim().is_empty()
-        && !tmdb_key.trim().is_empty()
-        && let Ok(client) = TmdbClient::new(tmdb_key)
-        && let Ok(details) = client.fetch_movie_details(&movie.id).await
-    {
-        movie.imdb_code = details.imdb_code;
+    if movie.imdb_code.trim().is_empty() && !tmdb_key.trim().is_empty() {
+        let client = TmdbClient::with_shared_client(tmdb_key, http.clone());
+        if let Ok(details) = client.fetch_movie_details(&movie.id).await {
+            movie.imdb_code = details.imdb_code;
+        }
     }
     if movie.imdb_code.trim().is_empty() {
         return Err("No se encontró IMDb ID para buscar fuentes torrent.".to_string());
@@ -111,7 +132,7 @@ async fn resolve_best_source(
     if torrent_api_url.trim().is_empty() {
         return Err("Configurá la URL del proveedor torrent en Ajustes.".to_string());
     }
-    let sources = YtsClient::new(torrent_api_url)?
+    let sources = YtsClient::with_client(torrent_api_url, http.clone())
         .fetch_sources_by_imdb(&movie.imdb_code)
         .await?;
     sources
@@ -134,24 +155,9 @@ pub fn stop_ephemeral_stream(stream: Arc<Mutex<Option<EphemeralStream>>>) -> Tas
     )
 }
 
-pub fn poll_mpv_progress(ipc_path: PathBuf) -> Task<Message> {
-    Task::perform(
-        async move { query_mpv_progress(&ipc_path).await },
-        Message::MpvProgress,
-    )
-}
-
 pub fn spawn_fallback_player(path: &Path) -> Result<(), String> {
-    if Command::new("vlc").arg(path).spawn().is_ok() {
+    if Command::new("vlc").arg("--").arg(path).spawn().is_ok() {
         return Ok(());
     }
-    #[cfg(target_os = "linux")]
-    let res = Command::new("xdg-open").arg(path).spawn();
-    #[cfg(target_os = "macos")]
-    let res = Command::new("open").arg(path).spawn();
-    #[cfg(target_os = "windows")]
-    let res = Command::new("cmd").args(["/C", "start", ""]).arg(path).spawn();
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    let res: Result<std::process::Child, std::io::Error> = Err(std::io::Error::other("unsupported"));
-    res.map(|_| ()).map_err(|e| e.to_string())
+    opener::open(path).map_err(|e| format!("failed to open media file: {e}"))
 }

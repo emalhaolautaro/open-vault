@@ -54,12 +54,12 @@ pub fn genre_id_to_name(id: u32) -> Option<&'static str> {
     TMDB_GENRE_MAP.iter().find(|(gid, _)| *gid == id).map(|(_, label)| *label)
 }
 
+use unicode_normalization::UnicodeNormalization;
+
 pub(crate) fn normalize_genre(name: &str) -> String {
     name.trim()
         .to_lowercase()
-        .replace('á', "a")
-        .replace('é', "e")
-        .replace('í', "i")
-        .replace('ó', "o")
-        .replace('ú', "u")
+        .nfd()
+        .filter(|c| !('\u{0300}'..='\u{036f}').contains(c))
+        .collect()
 }

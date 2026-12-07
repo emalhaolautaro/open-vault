@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use reqwest::Url;
+use url::{Host, Url};
 
 use crate::subtitles::decode::{MAX_SRT_BYTES, decode_srt_bytes};
 use crate::subtitles::yify::SubtitleEntry;
@@ -12,6 +12,19 @@ pub use crate::subtitles::opensubtitles_parse::{
 
 pub const DEFAULT_OPENSUBTITLES_URL: &str = "https://opensubtitles-v3.strem.io";
 
+fn public_domain_host(url: &Url) -> Option<&str> {
+    match url.host()? {
+        Host::Domain(d)
+            if !d.is_empty()
+                && !d.eq_ignore_ascii_case("localhost")
+                && !d.to_ascii_lowercase().ends_with(".localhost") =>
+        {
+            Some(d)
+        }
+        _ => None,
+    }
+}
+
 pub fn validate_stremio_sub_url(base_url: &str, target_url: &str) -> Result<(), String> {
     let base = Url::parse(base_url).map_err(|e| format!("invalid base URL: {e}"))?;
     let target = Url::parse(target_url).map_err(|e| format!("invalid target URL: {e}"))?;
@@ -21,14 +34,9 @@ pub fn validate_stremio_sub_url(base_url: &str, target_url: &str) -> Result<(), 
     if !target.username().is_empty() || target.password().is_some() {
         return Err("credentials in subtitle URL are not allowed".into());
     }
-    let base_host = base
-        .host_str()
-        .filter(|h| !h.is_empty())
-        .ok_or("base URL missing host")?;
-    let target_host = target
-        .host_str()
-        .filter(|h| !h.is_empty())
-        .ok_or("target URL missing host")?;
+    let base_host = public_domain_host(&base).ok_or("base URL must use a public domain host")?;
+    let target_host =
+        public_domain_host(&target).ok_or("target URL must use a public domain host")?;
     let matches_base = base_host.eq_ignore_ascii_case(target_host)
         && base.port_or_known_default() == target.port_or_known_default();
     let matches_stremio = target_host.len() > ".strem.io".len()
@@ -61,15 +69,18 @@ impl OpenSubtitlesClient {
             }
         });
         let client = reqwest::Client::builder()
-            .user_agent("OpenVaultCinema/0.1")
+            .user_agent("OpenVaultCinema/0.3")
             .timeout(Duration::from_secs(15))
             .redirect(policy)
             .build()
             .map_err(|e| format!("failed to build OpenSubtitles client: {e}"))?;
-        Ok(Self {
-            base_url: clean_base,
-            client,
-        })
+        Ok(Self { base_url: clean_base, client })
+    }
+
+    pub fn with_client(base_url: impl Into<String>, client: reqwest::Client) -> Result<Self, String> {
+        let clean_base = base_url.into().trim().trim_end_matches('/').to_string();
+        validate_stremio_sub_url(&clean_base, &clean_base)?;
+        Ok(Self { base_url: clean_base, client })
     }
 
     pub async fn list_for_imdb(&self, imdb_code: &str) -> Result<Vec<SubtitleEntry>, String> {
@@ -104,6 +115,7 @@ impl OpenSubtitlesClient {
             .send()
             .await
             .map_err(|e| format!("list failed: {e}"))?;
+        validate_stremio_sub_url(&self.base_url, resp.url().as_str())?;
         if !resp.status().is_success() {
             return Err(format!("OpenSubtitles returned HTTP {}", resp.status()));
         }
@@ -122,6 +134,7 @@ impl OpenSubtitlesClient {
             .send()
             .await
             .map_err(|e| format!("download failed: {e}"))?;
+        validate_stremio_sub_url(&self.base_url, resp.url().as_str())?;
         if !resp.status().is_success() {
             return Err(format!("subtitle download returned HTTP {}", resp.status()));
         }

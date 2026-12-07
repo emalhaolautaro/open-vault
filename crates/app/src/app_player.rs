@@ -1,197 +1,197 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use iced::Task;
-use openvault_core::models::{Movie, WatchProgress};
-use openvault_core::player::{MpvLaunchOptions, MpvSession, find_local_subtitles};
+use openvault_core::models::{Movie, SubtitleTrack, WatchProgress};
+use openvault_core::player::{MpvLaunchOptions, find_local_subtitles};
+use openvault_core::ports::{LibraryStore, VideoBackend};
+use openvault_core::services::MpvVideoBackend;
 use openvault_core::torrent::EphemeralStream;
 use tokio::sync::Mutex;
 
-use crate::app::OpenVaultApp;
 use crate::message::Message;
-use crate::screen::Screen;
-use crate::tasks_stream::{self, StreamStartedPayload, spawn_fallback_player};
+use crate::tasks_stream::{self, StreamRequest, StreamStartedPayload, spawn_fallback_player};
 
-pub struct ActivePlayback {
-    pub movie_id: String,
-    pub title: String,
-    pub quality: String,
-    pub mpv: MpvSession,
-    pub stream: Option<Arc<Mutex<Option<EphemeralStream>>>>,
+const PROGRESS_FLUSH_INTERVAL: Duration = Duration::from_secs(30);
+
+struct ActivePlayback {
+    movie_id: String,
+    title: String,
+    quality: String,
+    backend: Arc<dyn VideoBackend>,
+    stream: Option<Arc<Mutex<Option<EphemeralStream>>>>,
 }
 
-impl OpenVaultApp {
-    pub(crate) fn open_player(&mut self, id: String) -> Task<Message> {
-        let stop_task = self.stop_active_playback();
-        let start_secs = self.saved_position_secs(&id);
-        let movie = self.find_movie(&id);
+#[derive(Default)]
+pub struct PlaybackState {
+    active: Option<ActivePlayback>,
+    playing: bool,
+    pos_secs: u64,
+    duration_secs: u64,
+    sub_menu_open: bool,
+    active_sub_id: Option<String>,
+    subtitles: Vec<SubtitleTrack>,
+    notice: Option<String>,
+    last_persisted_at: Option<Instant>,
+}
 
-        if let Some(path) = self.download_manager.as_ref().and_then(|m| m.local_video_path(&id)) {
-            self.launch_offline_player(id, movie.as_ref(), &path, start_secs);
-            return stop_task;
-        }
+impl PlaybackState {
+    pub fn is_active(&self) -> bool { self.active.is_some() }
+    pub fn playing(&self) -> bool { self.playing }
+    pub fn pos_secs(&self) -> u64 { self.pos_secs }
+    pub fn duration_secs(&self) -> u64 { self.duration_secs }
+    pub fn sub_menu_open(&self) -> bool { self.sub_menu_open }
+    pub fn active_sub_id(&self) -> Option<&str> { self.active_sub_id.as_deref() }
+    pub fn subtitles(&self) -> &[SubtitleTrack] { &self.subtitles }
+    pub fn notice(&self) -> Option<&str> { self.notice.as_deref() }
+    pub fn toggle_sub_menu(&mut self) { self.sub_menu_open = !self.sub_menu_open; }
+    pub fn close_sub_menu(&mut self) { self.sub_menu_open = false; }
 
-        self.enter_player_screen(&id, start_secs);
-
-        if let Some(movie) = movie
-            && let Some(session_path) = self.session_dir.as_ref().map(|d| d.path().to_path_buf())
-        {
-            let preferred_source = movie
-                .sources
-                .get(self.selected_quality_idx)
-                .or_else(|| movie.sources.first())
-                .cloned();
-            self.download_notice = Some("Conectando peers para streaming instantáneo...".into());
-            let task = tasks_stream::start_instant_stream(tasks_stream::StreamRequest {
-                session_path,
-                tmdb_api_key: self.config.tmdb_api_key.clone(),
-                torrent_api_url: self.config.catalog_api_url.clone(),
-                subtitles_api_url: self.config.subtitles_api_url.clone(),
-                movie,
-                preferred_source,
-                start_secs,
-            });
-            return Task::batch([stop_task, task]);
-        }
-
-        stop_task
+    pub fn prepare_session(&mut self, start_secs: u64, est_duration_secs: u64, notice: &str) {
+        self.pos_secs = start_secs;
+        self.duration_secs = est_duration_secs.max(1);
+        self.playing = true;
+        self.sub_menu_open = false;
+        self.subtitles.clear();
+        self.active_sub_id = None;
+        self.notice = Some(notice.to_string());
+        self.last_persisted_at = None;
     }
 
-    pub(crate) fn on_stream_ready(&mut self, res: Result<StreamStartedPayload, String>) -> Task<Message> {
-        let payload = match res {
-            Ok(p) => p,
-            Err(e) => {
-                self.download_notice = Some(format!("Error de streaming: {e}"));
-                return Task::none();
-            }
-        };
-        let opts = MpvLaunchOptions {
-            target: payload.url,
-            title: payload.title.clone(),
-            start_secs: payload.start_secs,
-            subtitle_paths: payload.subtitle_paths,
-            ipc_path: self.mpv_ipc_path(),
-        };
-        match MpvSession::launch(&opts) {
-            Ok(mpv) => {
-                self.active_playback = Some(ActivePlayback {
-                    movie_id: payload.movie_id,
-                    title: payload.title,
-                    quality: payload.quality,
-                    mpv,
-                    stream: Some(payload.stream),
-                });
-                self.download_notice = Some("Streaming activo en mpv".into());
-                Task::none()
-            }
-            Err(e) => {
-                self.download_notice = Some(format!("Error al abrir mpv: {e}"));
-                tasks_stream::stop_ephemeral_stream(payload.stream)
-            }
-        }
+    pub fn start_stream(&mut self, req: StreamRequest) -> Task<Message> {
+        tasks_stream::start_instant_stream(req)
     }
 
-    pub(crate) fn on_mpv_tick(&mut self) -> Task<Message> {
-        if self.active_playback.as_mut().is_some_and(|pb| pb.mpv.is_running()) {
-            return self
-                .active_playback
-                .as_ref()
-                .map(|pb| tasks_stream::poll_mpv_progress(pb.mpv.ipc_path().to_path_buf()))
-                .unwrap_or_else(Task::none);
-        }
-        let Some(pb) = self.active_playback.take() else { return Task::none() };
-        let stop_task = pb.stream.map(tasks_stream::stop_ephemeral_stream).unwrap_or_else(Task::none);
-        if self.screen == Screen::Player {
-            return Task::batch([stop_task, self.go_back()]);
-        }
-        stop_task
-    }
-
-    pub(crate) fn on_mpv_progress(&mut self, progress: Option<(u64, u64)>) {
-        if let Some((pos, dur)) = progress
-            && dur > 0
-            && let Some(pb) = &self.active_playback
-        {
-            self.player_pos_secs = pos;
-            self.services.library.upsert_progress(WatchProgress {
-                movie_id: pb.movie_id.clone(),
-                title: pb.title.clone(),
-                position_secs: pos,
-                duration_secs: dur,
-                quality: pb.quality.clone(),
-                subtitle_lang: "Español".into(),
-            });
-        }
-    }
-
-    pub(crate) fn seek_relative(&mut self, delta: i64) {
-        let max_secs = self
-            .selected_movie_id
-            .as_deref()
-            .and_then(|id| self.find_movie(id))
-            .map(|m| u64::from(m.runtime_mins).saturating_mul(60))
-            .unwrap_or(7200);
-        let next = if delta >= 0 { self.player_pos_secs.saturating_add(delta as u64) } else { self.player_pos_secs.saturating_sub(delta.unsigned_abs()) };
-        self.player_pos_secs = next.min(max_secs);
-    }
-
-    fn launch_offline_player(&mut self, id: String, movie: Option<&Movie>, path: &Path, start_secs: u64) {
-        let title = movie
-            .map(|m| m.title.clone())
+    pub fn launch_offline(
+        &mut self, id: String, movie: Option<&Movie>, path: &Path, quality: String, start_secs: u64, ipc_path: PathBuf,
+    ) -> Result<bool, String> {
+        let title = movie.map(|m| m.title.clone())
             .unwrap_or_else(|| path.file_name().and_then(|n| n.to_str()).unwrap_or("video").into());
-        let quality = self
-            .live_downloads
-            .iter()
-            .find(|d| d.movie_id == id)
-            .map(|d| d.quality.clone())
-            .or_else(|| movie.and_then(|m| m.sources.first()).map(|s| s.quality.clone()))
-            .unwrap_or_else(|| "1080p".into());
         let opts = MpvLaunchOptions {
             target: path.to_string_lossy().into_owned(),
             title: title.clone(),
             start_secs,
             subtitle_paths: find_local_subtitles(path),
-            ipc_path: self.mpv_ipc_path(),
+            ipc_path,
+            auth_token: None,
         };
-        match MpvSession::launch(&opts) {
-            Ok(mpv) => {
-                self.active_playback =
-                    Some(ActivePlayback { movie_id: id, title: title.clone(), quality, mpv, stream: None });
-                self.download_notice = Some(format!("Reproduciendo offline en mpv: {title}"));
-            }
-            Err(_) => match spawn_fallback_player(path) {
-                Ok(()) => self.download_notice = Some(format!("Reproduciendo offline: {title}")),
-                Err(e) => self.download_notice = Some(format!("No se pudo abrir reproductor externo: {e}")),
-            },
+        if self.activate_mpv(id, quality, &opts, None, format!("Reproduciendo offline: {title}")).is_ok() {
+            Ok(true)
+        } else {
+            spawn_fallback_player(path).map(|()| false)
         }
     }
 
-    fn stop_active_playback(&mut self) -> Task<Message> {
-        let Some(mut pb) = self.active_playback.take() else { return Task::none() };
-        pb.mpv.terminate();
+    pub fn on_stream_ready(&mut self, res: Result<StreamStartedPayload, String>, ipc_path: PathBuf) -> Task<Message> {
+        let payload = match res {
+            Ok(p) => p,
+            Err(e) => { self.notice = Some(format!("Error de streaming: {e}")); return Task::none(); }
+        };
+        let opts = MpvLaunchOptions {
+            target: payload.url,
+            title: payload.title,
+            start_secs: payload.start_secs,
+            subtitle_paths: payload.subtitle_paths,
+            ipc_path,
+            auth_token: payload.auth_token,
+        };
+        let stream = Some(Arc::clone(&payload.stream));
+        match self.activate_mpv(payload.movie_id, payload.quality, &opts, stream, "Streaming directo activo en mpv".into()) {
+            Ok(()) => Task::none(),
+            Err(e) => {
+                self.notice = Some(format!("Error al abrir mpv: {e}"));
+                tasks_stream::stop_ephemeral_stream(payload.stream)
+            }
+        }
+    }
+
+    fn activate_mpv(
+        &mut self, movie_id: String, quality: String, opts: &MpvLaunchOptions,
+        stream: Option<Arc<Mutex<Option<EphemeralStream>>>>, notice: String,
+    ) -> Result<(), String> {
+        let backend = MpvVideoBackend::launch(opts)?;
+        self.set_loaded_subtitles(&opts.subtitle_paths);
+        self.notice = Some(notice);
+        self.active = Some(ActivePlayback { movie_id, title: opts.title.clone(), quality, backend, stream });
+        Ok(())
+    }
+
+    pub fn toggle_play(&mut self, library: &mut dyn LibraryStore) -> Task<Message> {
+        self.playing = !self.playing;
+        let paused = !self.playing;
+        if paused {
+            library.flush();
+            self.last_persisted_at = Some(Instant::now());
+        }
+        let Some(pb) = &self.active else { return Task::none() };
+        let backend = Arc::clone(&pb.backend);
+        Task::perform(async move { backend.set_paused(paused).await }, Message::PlayerControlDone)
+    }
+
+    pub fn seek_relative(&mut self, delta: i64, fallback_max_secs: u64) -> Task<Message> {
+        let max_secs = if self.duration_secs > 0 { self.duration_secs } else { fallback_max_secs.max(1) };
+        let next = if delta >= 0 { self.pos_secs.saturating_add(delta as u64) } else { self.pos_secs.saturating_sub(delta.unsigned_abs()) };
+        self.pos_secs = next.min(max_secs);
+        let Some(pb) = &self.active else { return Task::none() };
+        let backend = Arc::clone(&pb.backend);
+        Task::perform(async move { backend.seek_relative(delta).await }, Message::PlayerControlDone)
+    }
+
+    pub fn select_subtitle(&mut self, sub_id: Option<String>) -> Task<Message> {
+        let sid = sub_id.as_deref().and_then(|s| s.parse::<u32>().ok());
+        self.active_sub_id = sub_id;
+        self.sub_menu_open = false;
+        let Some(pb) = &self.active else { return Task::none() };
+        let backend = Arc::clone(&pb.backend);
+        Task::perform(async move { backend.set_subtitle(sid).await }, Message::PlayerControlDone)
+    }
+
+    pub fn on_control_done(&mut self, res: Result<(), String>) {
+        if let Err(e) = res { self.notice = Some(format!("Control IPC: {e}")); }
+    }
+
+    pub fn on_tick(&mut self, library: &mut dyn LibraryStore) -> (Task<Message>, bool) {
+        if let Some(pb) = &self.active && pb.backend.is_alive() {
+            let backend = Arc::clone(&pb.backend);
+            return (Task::perform(async move { backend.poll_progress().await }, Message::MpvProgress), false);
+        }
+        let Some(pb) = self.active.take() else { return (Task::none(), false) };
+        library.flush();
+        (pb.stream.map(tasks_stream::stop_ephemeral_stream).unwrap_or_else(Task::none), true)
+    }
+
+    pub fn on_progress(&mut self, progress: Option<(u64, u64)>, library: &mut dyn LibraryStore) {
+        let Some((pos, dur)) = progress.filter(|(_, d)| *d > 0) else { return };
+        let Some(pb) = &self.active else { return };
+        self.pos_secs = pos;
+        self.duration_secs = dur;
+        let sub_lang = self.active_sub_id.as_deref()
+            .and_then(|id| self.subtitles.iter().find(|t| t.id == id))
+            .map(|t| t.language.clone())
+            .unwrap_or_else(|| "Sin subtítulos".into());
+        library.upsert_progress_in_memory(WatchProgress {
+            movie_id: pb.movie_id.clone(), title: pb.title.clone(), position_secs: pos,
+            duration_secs: dur, quality: pb.quality.clone(), subtitle_lang: sub_lang,
+        });
+        if self.last_persisted_at.is_none_or(|t| t.elapsed() >= PROGRESS_FLUSH_INTERVAL) {
+            library.flush();
+            self.last_persisted_at = Some(Instant::now());
+        }
+    }
+
+    pub fn stop(&mut self, library: &mut dyn LibraryStore) -> Task<Message> {
+        library.flush();
+        let Some(pb) = self.active.take() else { return Task::none() };
+        pb.backend.stop();
         pb.stream.map(tasks_stream::stop_ephemeral_stream).unwrap_or_else(Task::none)
     }
 
-    fn enter_player_screen(&mut self, id: &str, start_secs: u64) {
-        if self.screen != Screen::Player {
-            self.previous_screen = self.screen;
-        }
-        self.player_pos_secs = start_secs;
-        self.player_active_sub = self.find_movie(id).and_then(|m| {
-            self.services.subtitles.available_for(&m.imdb_code).into_iter().find(|t| t.active).map(|t| t.id)
-        });
-        self.selected_movie_id = Some(id.to_string());
-        self.player_playing = true;
-        self.player_sub_menu_open = false;
-        self.screen = Screen::Player;
-    }
-
-    fn saved_position_secs(&self, id: &str) -> u64 {
-        self.services.library.continue_watching().into_iter().find(|p| p.movie_id == id).map(|p| p.position_secs).unwrap_or(0)
-    }
-
-    fn mpv_ipc_path(&self) -> PathBuf {
-        let base = self.session_dir.as_ref().map(|d| d.path().to_path_buf()).unwrap_or_else(std::env::temp_dir);
-        base.join(format!("mpv-{}.sock", std::process::id()))
+    fn set_loaded_subtitles(&mut self, paths: &[PathBuf]) {
+        self.subtitles = paths.iter().enumerate().map(|(idx, p)| {
+            let code = p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.rsplit('.').next()).unwrap_or("sub");
+            SubtitleTrack { id: (idx + 1).to_string(), language: code.to_uppercase(), source: "SRT".into(), active: idx == 0 }
+        }).collect();
+        self.active_sub_id = self.subtitles.first().map(|t| t.id.clone());
     }
 }

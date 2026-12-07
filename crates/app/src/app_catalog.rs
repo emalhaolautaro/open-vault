@@ -1,195 +1,199 @@
 use iced::Task;
-use openvault_core::models::{Movie, SearchFilter, SubtitleTrack};
+use iced::task::Handle;
+use openvault_core::HttpClient;
+use openvault_core::config::AppConfig;
+use openvault_core::models::{Movie, SearchFilter, SortOrder, SubtitleTrack};
 
-use crate::app::OpenVaultApp;
+use crate::image_store::ImageStore;
 use crate::message::Message;
+use crate::movie_store::MovieStore;
 use crate::screen::Screen;
 use crate::tasks;
 
-impl OpenVaultApp {
-    pub(crate) fn trigger_search(&mut self) -> Task<Message> {
+const SEARCH_DEBOUNCE_MS: u64 = 250;
+
+#[derive(Default)]
+pub struct CatalogState {
+    movies: MovieStore,
+    has_live_search: bool,
+    loading_catalog: bool,
+    loading_search: bool,
+    loading_more_search: bool,
+    loading_detail: bool,
+    search_page: u32,
+    search_filter: SearchFilter,
+    search_handle: Option<Handle>,
+    catalog_notice: Option<String>,
+    selected_movie_id: Option<String>,
+    selected_quality_idx: usize,
+    detail_subtitles: Vec<SubtitleTrack>,
+}
+
+impl CatalogState {
+    pub fn new_loading() -> Self {
+        Self { loading_catalog: true, search_page: 1, ..Self::default() }
+    }
+
+    pub fn store(&self) -> &MovieStore { &self.movies }
+    pub fn get(&self, id: &str) -> Option<&Movie> { self.movies.get(id) }
+    pub fn filter(&self) -> &SearchFilter { &self.search_filter }
+    pub fn loading_catalog(&self) -> bool { self.loading_catalog }
+    pub fn mark_loading_catalog(&mut self) { self.loading_catalog = true; }
+    pub fn loading_search(&self) -> bool { self.loading_search }
+    pub fn loading_more_search(&self) -> bool { self.loading_more_search }
+    pub fn has_live_search(&self) -> bool { self.has_live_search }
+    pub fn loading_detail(&self) -> bool { self.loading_detail }
+    pub fn catalog_notice(&self) -> Option<&str> { self.catalog_notice.as_deref() }
+    pub fn selected_movie_id(&self) -> Option<&str> { self.selected_movie_id.as_deref() }
+    pub fn selected_quality_idx(&self) -> usize { self.selected_quality_idx }
+    pub fn select_quality(&mut self, idx: usize) { self.selected_quality_idx = idx; }
+    pub fn detail_subtitles(&self) -> &[SubtitleTrack] { &self.detail_subtitles }
+
+    pub fn apply_palette(&mut self, id: &str, primary: [u8; 3], accent: [u8; 3]) {
+        self.movies.apply_palette(id, primary, accent);
+    }
+
+    pub fn on_query_changed(&mut self, q: String, http: &HttpClient, key: &str) -> Task<Message> {
+        self.search_filter.query = q;
+        self.schedule_search(http, key, SEARCH_DEBOUNCE_MS)
+    }
+
+    pub fn on_genre_changed(&mut self, g: String, http: &HttpClient, key: &str) -> Task<Message> {
+        self.search_filter.genre = (g != "Todos").then_some(g);
+        self.schedule_search(http, key, 0)
+    }
+
+    pub fn on_quality_changed(&mut self, q: String, http: &HttpClient, key: &str) -> Task<Message> {
+        self.search_filter.quality = (q != "Todas").then_some(q);
+        self.schedule_search(http, key, 0)
+    }
+
+    pub fn on_sort_changed(&mut self, s: SortOrder, http: &HttpClient, key: &str) -> Task<Message> {
+        self.search_filter.sort = s;
+        self.schedule_search(http, key, 0)
+    }
+
+    fn schedule_search(&mut self, http: &HttpClient, key: &str, debounce_ms: u64) -> Task<Message> {
         self.search_page = 1;
         self.loading_more_search = false;
         self.loading_search = true;
-        tasks::search_movies(self.config.tmdb_api_key.clone(), self.search_filter.clone())
+        let (task, handle) = tasks::search_movies_debounced(
+            http.clone(),
+            key.to_string(),
+            self.search_filter.clone(),
+            debounce_ms,
+        )
+        .abortable();
+        self.search_handle = Some(handle.abort_on_drop());
+        task
     }
 
-    pub(crate) fn load_more_search(&mut self) -> Task<Message> {
-        if self.loading_more_search
-            || self.loading_search
-            || self.config.tmdb_api_key.trim().is_empty()
-        {
+    pub fn load_more(&mut self, http: &HttpClient, key: &str) -> Task<Message> {
+        if self.loading_more_search || self.loading_search || key.trim().is_empty() {
             return Task::none();
         }
         self.loading_more_search = true;
-        let next_page = self.search_page.saturating_add(1);
         tasks::search_movies_more(
-            self.config.tmdb_api_key.clone(),
+            http.clone(),
+            key.to_string(),
             self.search_filter.clone(),
-            next_page,
+            self.search_page.saturating_add(1),
         )
     }
 
-    pub(crate) fn open_detail(&mut self, id: String) -> Task<Message> {
-        if self.screen != Screen::Detail {
-            self.previous_screen = self.screen;
-        }
-        if self.selected_movie_id.as_deref() != Some(id.as_str()) {
+    pub fn prepare_detail(&mut self, id: &str, http: &HttpClient, cfg: &AppConfig) -> Task<Message> {
+        if self.selected_movie_id.as_deref() != Some(id) {
             self.detail_subtitles.clear();
         }
-        let needs_details = self.find_movie(&id).is_some_and(|m| {
+        let needs = self.movies.get(id).is_none_or(|m| {
             m.runtime_mins == 0 || m.imdb_code.trim().is_empty() || m.sources.is_empty()
         }) || self.detail_subtitles.is_empty();
         let is_tmdb_id = !id.is_empty() && id.chars().all(|c| c.is_ascii_digit());
 
-        let mut batch = vec![self.enqueue_movie_media(&id)];
-        if needs_details && is_tmdb_id && !self.config.tmdb_api_key.trim().is_empty() {
+        self.selected_movie_id = Some(id.to_string());
+        self.selected_quality_idx = 0;
+        if needs && is_tmdb_id && !cfg.tmdb_api_key.trim().is_empty() {
             self.loading_detail = true;
-            batch.push(tasks::fetch_movie_details(
-                self.config.tmdb_api_key.clone(),
-                self.config.catalog_api_url.clone(),
-                self.config.subtitles_api_url.clone(),
-                id.clone(),
-            ));
+            tasks::fetch_movie_details(
+                http.clone(),
+                cfg.tmdb_api_key.clone(),
+                cfg.catalog_api_url.clone(),
+                cfg.subtitles_api_url.clone(),
+                id.to_string(),
+            )
         } else {
             self.loading_detail = false;
+            Task::none()
         }
-
-        self.selected_movie_id = Some(id);
-        self.selected_quality_idx = 0;
-        self.screen = Screen::Detail;
-        Task::batch(batch)
     }
 
-    pub(crate) fn on_catalog_loaded(
+    pub fn on_catalog_loaded(
         &mut self,
         result: Result<(Vec<Movie>, Vec<Movie>), String>,
-    ) -> Task<Message> {
+        tmdb_key: &str,
+        screen: Screen,
+        images: &mut ImageStore,
+    ) -> (Option<String>, Task<Message>) {
         self.loading_catalog = false;
         match result {
-            Ok((movies, top_rated)) if !movies.is_empty() => {
-                let count = movies.len();
+            Ok((trending, top_rated)) if !trending.is_empty() => {
+                let count = trending.len();
                 self.catalog_notice = None;
-                if self.screen == Screen::Settings {
-                    self.status_notice = Some(format!(
-                        "Ajustes guardados · Catálogo actualizado ({count} películas)."
-                    ));
-                }
-                if self.search_filter == SearchFilter::default() {
-                    self.search_movies = movies.clone();
+                let sync_search = self.search_filter == SearchFilter::default();
+                self.movies.set_catalog(trending, top_rated, sync_search);
+                if sync_search {
                     self.has_live_search = true;
                     self.search_page = 1;
                 }
-                self.live_movies = movies;
-                self.top_rated_movies = top_rated;
-                let trending_imgs = self.images.enqueue_movies(&self.live_movies, true);
-                let top_rated_imgs = self.images.enqueue_movies(&self.top_rated_movies, false);
-                Task::batch([trending_imgs, top_rated_imgs])
+                let t1 = images.enqueue_movies(self.movies.trending(), true);
+                let t2 = images.enqueue_movies(self.movies.top_rated(), false);
+                let msg = (screen == Screen::Settings)
+                    .then(|| format!("Ajustes guardados · Catálogo actualizado ({count} películas)."));
+                (msg, Task::batch([t1, t2]))
             }
             Ok(_) => {
-                self.catalog_notice = Some("Catálogo remoto vacío · usando demo local".to_string());
-                if self.screen == Screen::Settings {
-                    self.status_notice = Some("Ajustes guardados · Sin resultados remotos.".into());
-                }
-                Task::none()
+                self.catalog_notice = Some("Catálogo remoto vacío".into());
+                let msg = (screen == Screen::Settings)
+                    .then(|| "Ajustes guardados · Sin resultados remotos.".into());
+                (msg, Task::none())
             }
             Err(e) => {
-                self.catalog_notice = Some(if self.config.tmdb_api_key.trim().is_empty() {
+                self.catalog_notice = Some(if tmdb_key.trim().is_empty() {
                     e.clone()
                 } else {
-                    "Sin conexión · usando catálogo local".to_string()
+                    "Sin conexión al catálogo remoto".into()
                 });
-                if self.screen == Screen::Settings {
-                    self.status_notice = Some(format!("Ajustes guardados · Error: {e}"));
-                }
-                Task::none()
+                let msg = (screen == Screen::Settings).then(|| format!("Ajustes guardados · Error: {e}"));
+                (msg, Task::none())
             }
         }
     }
 
-    pub(crate) fn on_search_loaded(&mut self, result: Result<Vec<Movie>, String>) -> Task<Message> {
+    pub fn on_search_loaded(&mut self, res: Result<Vec<Movie>, String>, images: &mut ImageStore) -> Task<Message> {
         self.loading_search = false;
-        match result {
-            Ok(movies) => {
-                self.search_movies = movies;
-                self.has_live_search = true;
-                self.search_page = 1;
-                self.images.enqueue_movies(&self.search_movies, false)
-            }
-            Err(_) => Task::none(),
-        }
+        let Ok(movies) = res else { return Task::none() };
+        self.movies.set_search(movies);
+        self.has_live_search = true;
+        self.search_page = 1;
+        images.enqueue_movies(self.movies.search_results(), false)
     }
 
-    pub(crate) fn on_search_more_loaded(
-        &mut self,
-        result: Result<Vec<Movie>, String>,
-    ) -> Task<Message> {
+    pub fn on_search_more_loaded(&mut self, res: Result<Vec<Movie>, String>, images: &mut ImageStore) -> Task<Message> {
         self.loading_more_search = false;
-        let Ok(movies) = result else {
-            return Task::none();
-        };
-        if movies.is_empty() {
-            return Task::none();
-        }
+        let Ok(movies) = res.ok().filter(|v| !v.is_empty()).ok_or(()) else { return Task::none() };
         self.search_page = self.search_page.saturating_add(1);
-        let mut added = Vec::new();
-        for movie in movies {
-            if !self.search_movies.iter().any(|existing| existing.id == movie.id) {
-                added.push(movie.clone());
-                self.search_movies.push(movie);
-            }
-        }
-        self.images.enqueue_movies(&added, false)
+        let added = self.movies.append_search(movies);
+        images.enqueue_movies(self.movies.by_ids(&added), false)
     }
 
-    pub(crate) fn on_movie_details_loaded(
-        &mut self,
-        result: Result<(Movie, Vec<SubtitleTrack>), String>,
-    ) -> Task<Message> {
+    pub fn on_details_loaded(&mut self, res: Result<(Movie, Vec<SubtitleTrack>), String>) -> Option<String> {
         self.loading_detail = false;
-        let Ok((detailed, subtitles)) = result else {
-            return Task::none();
-        };
-        let target_id = detailed.id.clone();
-        if self.selected_movie_id.as_deref() == Some(target_id.as_str()) {
+        let Ok((detailed, subtitles)) = res else { return None };
+        let id = detailed.id.clone();
+        if self.selected_movie_id.as_deref() == Some(id.as_str()) {
             self.detail_subtitles = subtitles;
         }
-        for movie in self
-            .live_movies
-            .iter_mut()
-            .chain(self.top_rated_movies.iter_mut())
-            .chain(self.search_movies.iter_mut())
-        {
-            if movie.id == target_id {
-                merge_movie_details(movie, &detailed);
-            }
-        }
-        self.enqueue_movie_media(&target_id)
+        self.movies.upsert(detailed);
+        Some(id)
     }
-
-    pub(crate) fn ensure_screen_images(&mut self) -> Task<Message> {
-        match self.screen {
-            Screen::Home => Task::batch([
-                self.images.enqueue_movies(&self.live_movies, true),
-                self.images.enqueue_movies(&self.top_rated_movies, false),
-            ]),
-            Screen::Search => self.images.enqueue_movies(&self.search_movies, false),
-            Screen::VhsShelf => {
-                let favs = self.services.library.favorites();
-                self.images.enqueue_vhs_favorites(&favs)
-            }
-            _ => Task::none(),
-        }
-    }
-}
-
-fn merge_movie_details(target: &mut Movie, src: &Movie) {
-    if !src.imdb_code.is_empty() { target.imdb_code = src.imdb_code.clone(); }
-    if src.runtime_mins > 0 { target.runtime_mins = src.runtime_mins; }
-    if !src.director.is_empty() { target.director = src.director.clone(); }
-    if !src.genres.is_empty() { target.genres = src.genres.clone(); }
-    if !src.synopsis.is_empty() { target.synopsis = src.synopsis.clone(); }
-    if src.poster_url.is_some() { target.poster_url = src.poster_url.clone(); }
-    if src.backdrop_url.is_some() { target.backdrop_url = src.backdrop_url.clone(); }
-    if !src.sources.is_empty() { target.sources = src.sources.clone(); }
 }

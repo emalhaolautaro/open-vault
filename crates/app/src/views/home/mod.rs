@@ -3,12 +3,12 @@ mod skeleton;
 
 use iced::widget::{Row, Space, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding};
-use openvault_core::models::Movie;
 use openvault_core::services::AppServices;
 
 use crate::components::cards::{movie_card, progress_movie_card};
 use crate::image_store::ImageStore;
 use crate::message::Message;
+use crate::movie_store::MovieStore;
 use crate::theme;
 
 pub(super) const DEFAULT_PRIMARY: [u8; 3] = [34, 42, 62];
@@ -16,9 +16,7 @@ pub(super) const DEFAULT_ACCENT: [u8; 3] = [138, 43, 226];
 
 pub struct HomeViewProps<'a> {
     pub services: &'a AppServices,
-    pub featured: Option<&'a Movie>,
-    pub trending: &'a [Movie],
-    pub top_rated: &'a [Movie],
+    pub store: &'a MovieStore,
     pub images: &'a ImageStore,
     pub search_query: &'a str,
     pub loading_catalog: bool,
@@ -26,18 +24,18 @@ pub struct HomeViewProps<'a> {
 }
 
 pub fn view(props: HomeViewProps<'_>) -> Element<'static, Message> {
-    let hero_url = props
-        .featured
+    let featured = props.store.featured();
+    let hero_url = featured
         .and_then(|m| m.backdrop_url.as_deref().or(m.poster_url.as_deref()));
     let hero_loading = hero_url.is_some_and(|url| {
         props.images.handle_for(Some(url)).is_none() && props.images.is_inflight(Some(url))
     });
 
-    if (props.loading_catalog && props.trending.is_empty()) || hero_loading {
+    if (props.loading_catalog && props.store.is_trending_empty()) || hero_loading {
         return skeleton::loading_home_skeleton(props.search_query);
     }
 
-    let hero_section: Element<'static, Message> = match props.featured {
+    let hero_section: Element<'static, Message> = match featured {
         Some(movie) => {
             let is_fav = props.services.library.is_favorite(&movie.id);
             let backdrop = props
@@ -66,13 +64,11 @@ pub fn view(props: HomeViewProps<'_>) -> Element<'static, Message> {
         .into()
     } else {
         let mut r = row![];
-        for item in &continue_items {
+        for item in continue_items {
             let matched = props
-                .trending
-                .iter()
-                .find(|m| m.id == item.movie_id)
-                .cloned()
-                .or_else(|| props.services.catalog.get_by_id(&item.movie_id));
+                .store
+                .get(&item.movie_id)
+                .or_else(|| props.services.library.favorites().iter().find(|m| m.id == item.movie_id));
             let (primary, accent, poster) = matched
                 .map(|m| {
                     let handle = props.images.handle_for(m.poster_url.as_deref());
@@ -85,7 +81,7 @@ pub fn view(props: HomeViewProps<'_>) -> Element<'static, Message> {
     };
 
     let mut trending_row = row![];
-    for movie in props.trending {
+    for movie in props.store.trending() {
         let poster = props.images.handle_for(movie.poster_url.as_deref());
         trending_row = trending_row.push(movie_card(movie, movie.primary_rgb, movie.accent_rgb, poster));
     }
@@ -112,9 +108,9 @@ pub fn view(props: HomeViewProps<'_>) -> Element<'static, Message> {
     ]
     .spacing(16);
 
-    if !props.top_rated.is_empty() {
+    if !props.store.is_top_rated_empty() {
         let mut top_rated_row = row![];
-        for movie in props.top_rated {
+        for movie in props.store.top_rated() {
             let poster = props.images.handle_for(movie.poster_url.as_deref());
             top_rated_row =
                 top_rated_row.push(movie_card(movie, movie.primary_rgb, movie.accent_rgb, poster));

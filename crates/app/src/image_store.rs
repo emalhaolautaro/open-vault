@@ -1,36 +1,50 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use bytes::Bytes;
 use iced::Task;
 use iced::widget::image;
-use openvault_core::cache::{DEFAULT_CACHE_CAPACITY, ImageCache, extract_palette, vhs_asset_key};
+use openvault_core::HttpClient;
+use openvault_core::cache::{DEFAULT_CACHE_CAPACITY, ImageCache, vhs_asset_key};
 use openvault_core::models::Movie;
-use openvault_core::storage::{SessionDir, vhs_cache_dir};
+use openvault_core::providers::extract_host;
+use openvault_core::storage::vhs_cache_dir;
+use tokio::sync::Semaphore;
 
-use crate::message::Message;
+use crate::message::{LoadedImage, Message, PalettePair};
 use crate::tasks;
+
+const MAX_CONCURRENT_IMAGE_FETCHES: usize = 10;
 
 pub struct ImageStore {
     cache: ImageCache,
     handles: HashMap<String, image::Handle>,
+    palettes: HashMap<String, PalettePair>,
     key_for_url: HashMap<String, String>,
     inflight: HashSet<String>,
+    semaphore: Arc<Semaphore>,
+    http: HttpClient,
+    catalog_host: Option<String>,
 }
 
 impl ImageStore {
-    pub fn new(session_dir: Option<&SessionDir>) -> Self {
-        let ephemeral_dir = session_dir
-            .map(|dir| dir.path().join("images"))
-            .unwrap_or_else(|| std::env::temp_dir().join("open-vault-ephemeral-images"));
-        let vhs_dir = vhs_cache_dir()
-            .unwrap_or_else(|| PathBuf::from(".open-vault-vhs-cache"));
-
+    pub fn new(http: HttpClient, catalog_api_url: &str) -> Self {
+        let vhs_dir = vhs_cache_dir().unwrap_or_else(|| PathBuf::from(".open-vault-vhs-cache"));
         Self {
-            cache: ImageCache::new(ephemeral_dir, vhs_dir, DEFAULT_CACHE_CAPACITY.max(80)),
+            cache: ImageCache::with_vhs_dir(vhs_dir, DEFAULT_CACHE_CAPACITY.max(80)),
             handles: HashMap::new(),
+            palettes: HashMap::new(),
             key_for_url: HashMap::new(),
             inflight: HashSet::new(),
+            semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_IMAGE_FETCHES)),
+            http,
+            catalog_host: extract_host(catalog_api_url),
         }
+    }
+
+    pub fn set_catalog_url(&mut self, catalog_api_url: &str) {
+        self.catalog_host = extract_host(catalog_api_url);
     }
 
     pub fn handle_for(&self, url: Option<&str>) -> Option<image::Handle> {
@@ -48,7 +62,10 @@ impl ImageStore {
         movie_id: Option<&str>,
     ) -> Option<Task<Message>> {
         let trimmed = url.trim();
-        if trimmed.is_empty() || self.handles.contains_key(trimmed) || self.inflight.contains(trimmed) {
+        if trimmed.is_empty()
+            || self.handles.contains_key(trimmed)
+            || self.inflight.contains(trimmed)
+        {
             return None;
         }
 
@@ -65,15 +82,22 @@ impl ImageStore {
 
         self.inflight.insert(trimmed.to_string());
         Some(tasks::fetch_image(
+            self.http.clone(),
+            Arc::clone(&self.semaphore),
+            self.catalog_host.clone(),
             trimmed.to_string(),
             is_vhs,
             movie_id.map(str::to_string),
         ))
     }
 
-    pub fn enqueue_movies(&mut self, movies: &[Movie], include_featured_backdrop: bool) -> Task<Message> {
+    pub fn enqueue_movies<'a>(
+        &mut self,
+        movies: impl IntoIterator<Item = &'a Movie>,
+        include_featured_backdrop: bool,
+    ) -> Task<Message> {
         let mut batch = Vec::new();
-        for (idx, movie) in movies.iter().take(40).enumerate() {
+        for (idx, movie) in movies.into_iter().take(40).enumerate() {
             if let Some(poster) = movie.poster_url.as_deref()
                 && let Some(task) = self.request_url(poster, false, Some(&movie.id))
             {
@@ -105,34 +129,36 @@ impl ImageStore {
     pub fn on_loaded(
         &mut self,
         url: String,
-        bytes: Result<Vec<u8>, String>,
+        result: Result<LoadedImage, String>,
         is_vhs: bool,
         movie_id: Option<&str>,
-    ) -> Option<([u8; 3], [u8; 3])> {
+    ) -> Option<PalettePair> {
         self.inflight.remove(&url);
-        let Ok(raw) = bytes else {
+        let Ok((bytes, palette)) = result else {
             return None;
         };
+        if let Some(pal) = palette {
+            self.palettes.insert(url.clone(), pal);
+        }
 
-        let palette = if is_vhs { extract_palette(&raw) } else { None };
-        let cache_key = if is_vhs && let Some(id) = movie_id {
-            self.cache.insert_vhs(id, "poster", raw.clone());
-            vhs_asset_key(id, "poster")
+        let (cache_key, handle_bytes) = if is_vhs && let Some(id) = movie_id {
+            let stored = self.cache.insert_vhs(id, "poster", bytes);
+            (vhs_asset_key(id, "poster"), stored)
         } else {
-            self.cache.insert_ephemeral(&url, raw.clone());
-            url.clone()
+            self.cache.insert_ephemeral(&url, bytes.clone());
+            (url.clone(), bytes)
         };
 
-        self.register_handle(url, cache_key, raw);
+        self.register_handle(url, cache_key, handle_bytes);
         palette
     }
 
-    pub fn promote_to_vhs(&mut self, movie_id: &str, url: &str) -> Option<([u8; 3], [u8; 3])> {
+    pub fn promote_to_vhs(&mut self, movie_id: &str, url: &str) -> Option<PalettePair> {
         let bytes = self.cache.get(url)?;
-        let palette = extract_palette(&bytes);
-        self.cache.insert_vhs(movie_id, "poster", bytes.clone());
+        let palette = self.palettes.get(url).copied();
+        let stored = self.cache.insert_vhs(movie_id, "poster", bytes);
         let key = vhs_asset_key(movie_id, "poster");
-        self.register_handle(url.to_string(), key, bytes);
+        self.register_handle(url.to_string(), key, stored);
         palette
     }
 
@@ -141,16 +167,15 @@ impl ImageStore {
         self.prune_handles();
     }
 
-    fn register_handle(&mut self, url: String, cache_key: String, bytes: Vec<u8>) {
+    fn register_handle(&mut self, url: String, cache_key: String, bytes: Bytes) {
         self.key_for_url.insert(url.clone(), cache_key);
         self.handles.insert(url, image::Handle::from_bytes(bytes));
         self.prune_handles();
     }
 
     fn prune_handles(&mut self) {
-        self.key_for_url
-            .retain(|_, cache_key| self.cache.contains_in_memory(cache_key));
-        self.handles
-            .retain(|url, _| self.key_for_url.contains_key(url));
+        self.key_for_url.retain(|_, cache_key| self.cache.contains_in_memory(cache_key));
+        self.handles.retain(|url, _| self.key_for_url.contains_key(url));
+        self.palettes.retain(|url, _| self.key_for_url.contains_key(url));
     }
 }

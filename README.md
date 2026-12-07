@@ -9,10 +9,10 @@ Built from scratch as a ground-up rewrite of an earlier Electron prototype, ØP�
 ## Key Features (v0.3.0)
 
 - **Live TMDB Catalog (`es-AR`):** Trending, Top Rated, live search, discover across all 19 official TMDB genres, pagination, and full movie metadata.
-- **Instant Ephemeral Torrent Streaming (`librqbit`):** Click Play from Home, Detail, or your VHS Shelf to stream immediately via a hardened loopback-only `LocalStreamServer` (`127.0.0.1`, session token auth, HTTP `206` Range). Temporary stream buffers live in `SessionDir` and are wiped automatically when playback stops or the app closes.
-- **Offline Downloads & Disk Control:** Download full movies to your chosen downloads folder with live progress, speed, ETA, pause/resume, automatic RAM/seeding release on completion, offline-first playback, and real disk deletion (`safe_delete_download_dir`).
-- **Hardware-Accelerated `mpv` Playback + Auto *Continue Watching*:** Launches `mpv` with `--hwdec=auto-safe`, automatic resume (`--start`), and live JSON IPC progress polling saved to `library.json`.
-- **Hardened Multi-Language Subtitles:** Downloads format- and rating-matched subtitles for **all available languages** concurrently via `yts-subs.com` (default) or `OpenSubtitles v3` (`videoHash` + `videoSize`), with Zip Bomb, Zip Slip, and SSRF guards plus UTF-8 / Windows-1252 normalization. Provider URLs are strictly config-driven (`config.json` / in-app Settings) with zero hidden fallbacks.
+- **Instant Ephemeral Torrent Streaming (`librqbit` + `axum`):** Click Play from Home, Detail, or your VHS Shelf to stream immediately via a hardened loopback-only `LocalStreamServer` (`127.0.0.1`, HTTP/1.1 keep-alive, `ConstantTimeEq` Bearer auth, `206` Range). Two-phase `list_only` -> `only_files` prevents preallocating extra torrent files; temporary stream data lives on real disk under `cache_dir/open-vault/streams` (never `/tmp` `tmpfs` RAM) and is wiped automatically on stop and startup.
+- **Offline Downloads & Disk Control:** Single shared tuned `librqbit` session (`disable_upload`, `fastresume`, `peer_limit: 64`) with live progress, speed, ETA, pause/resume, preserved incomplete downloads across restarts, 50 GB quota enforcement, automatic RAM release on completion, offline-first playback, and real disk deletion (`safe_delete_download_dir`).
+- **Hardware-Accelerated `mpv` Playback + Auto *Continue Watching*:** Launches `mpv` with `--hwdec=auto-safe`, `0o700` runtime IPC socket (`loadfile` + `Authorization: Bearer` hidden from `cmdline`), real pause/seek/subtitle IPC controls via the `VideoBackend` trait, and 30 s throttled atomic `library.json` persistence.
+- **Hardened Multi-Language Subtitles:** Downloads format- and rating-matched subtitles for **all available languages** concurrently (via `scraper`, `isolang`, and `zip 9.9`) into isolated `.ov-subs/` folders from `yts-subs.com` (default) or `OpenSubtitles v3` (`videoHash` + `videoSize`), with Zip Bomb, Zip Slip, symlink, and SSRF guards plus UTF-8 / Windows-1252 normalization. Provider URLs are strictly config-driven (`config.json` / in-app Settings) with zero hidden fallbacks.
 - **Tactile VHS Shelf (Favorites):** Horizontal scrollable shelf displaying pure original cover art when pulled out and title-only spines tinted from poster colors.
 
 ---
@@ -21,9 +21,9 @@ Built from scratch as a ground-up rewrite of an earlier Electron prototype, ØP�
 
 - **Independent software aesthetic:** dominated by deep blue-black (`#0B0B0F`), with deep violet surfaces (`#1A0F2E`), lavender-gray secondary typography (`#A0A0B8`), and electric violet (`#8A2BE2`) reserved strictly for primary actions, active indicators, and logo accents.
 - **Bounded memory ("close the app and it's gone"):**
-  - Strictly bounded in-memory image cache so RAM usage stays predictable while browsing.
-  - Ephemeral session data (browsing posters, streaming buffers, live-stream subtitles) lives in the OS temporary directory and is cleaned up automatically on exit (plus orphan cleanup on startup).
-  - Persistent storage is reserved only for explicit user data: settings, your **VHS Shelf (Favorites)**, *Continue Watching*, and movies you deliberately download for offline viewing.
+  - Single shared SSRF-safe `reqwest 0.13` HTTP/2 client + `Semaphore(10)` image fetching, `w342` grid posters, `lru` + zero-copy `bytes::Bytes` cache, off-UI-thread palette extraction, and `300x450` WebP persistent VHS covers.
+  - Ephemeral streams live on real disk (`cache_dir/open-vault/streams`) and `0o700` IPC sockets live in `runtime_dir` / `TempDir`, both wiped automatically on exit and startup.
+  - Persistent storage is reserved only for explicit user data: settings, your **VHS Shelf (Favorites)**, *Continue Watching*, and movies you deliberately download for offline viewing (all saved via crash-safe atomic writes).
 - **Decoupled providers (Dependency Injection):**
   - Catalog browsing, search, genres, Spanish/localized metadata, HD backdrops, and posters come directly from **TMDB**.
   - Torrent and subtitle providers are decoupled by `imdb_id` through configurable URLs in **Settings** (`config.json`), making mirror swaps or future providers drop-in replacements with zero UI changes.
@@ -40,12 +40,15 @@ Built from scratch as a ground-up rewrite of an earlier Electron prototype, ØP�
 
 ```text
 ├── Cargo.toml
+├── ARCHITECTURE.md      # System architecture, data flows & security boundaries
 ├── design/app.op        # UI blueprints & design tokens (OpenPencil)
 ├── crates/
 │   ├── core/            # Domain models, DI ports, storage, cache, TMDB/YTS, librqbit, subtitles, mpv IPC
-│   └── app/             # Native Iced 0.14 UI (modular views, components, theme, SVG icons)
+│   └── app/             # Native Iced 0.14 UI (encapsulated controllers, views, components, theme, SVGs)
 └── README.md
 ```
+
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full module map, Mermaid data-flow diagrams, security boundaries, and embedded-player extension guide.
 
 ---
 

@@ -1,7 +1,6 @@
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
 use openvault_core::models::{Movie, SubtitleTrack};
-use openvault_core::services::AppServices;
 
 use crate::components::cards::{action_btn, progress_bar};
 use crate::components::icons::{Icon, icon};
@@ -13,13 +12,16 @@ pub struct PlayerViewState<'a> {
     pub selected_quality_idx: usize,
     pub playing: bool,
     pub pos_secs: u64,
+    pub duration_secs: u64,
     pub sub_menu_open: bool,
     pub active_sub: Option<&'a str>,
+    pub subtitles: &'a [SubtitleTrack],
+    pub notice: Option<&'a str>,
     pub is_fullscreen: bool,
 }
 
-pub fn view(services: &AppServices, state: PlayerViewState<'_>) -> Element<'static, Message> {
-    let (title, quality, duration_secs, subs) = match state.movie {
+pub fn view(state: PlayerViewState<'_>) -> Element<'static, Message> {
+    let (title, quality, fallback_dur) = match state.movie {
         Some(m) => {
             let q = m
                 .sources
@@ -28,10 +30,11 @@ pub fn view(services: &AppServices, state: PlayerViewState<'_>) -> Element<'stat
                 .map(|s| s.quality.clone())
                 .unwrap_or_else(|| "1080p".to_string());
             let dur = u64::from(m.runtime_mins).saturating_mul(60).max(1);
-            (m.title.clone(), q, dur, services.subtitles.available_for(&m.imdb_code))
+            (m.title.clone(), q, dur)
         }
-        None => ("Reproducción".to_string(), "1080p".to_string(), 7200, Vec::new()),
+        None => ("Reproducción".to_string(), "1080p".to_string(), 7200),
     };
+    let duration_secs = if state.duration_secs > 1 { state.duration_secs } else { fallback_dur };
 
     let top_bar = container(
         row![
@@ -50,29 +53,18 @@ pub fn view(services: &AppServices, state: PlayerViewState<'_>) -> Element<'stat
     .padding(14)
     .style(theme::player_overlay_style);
 
-    let active_lang = state
-        .active_sub
-        .and_then(|id| subs.iter().find(|t| t.id == id).map(|t| t.language.clone()));
-
-    let caption: Element<'static, Message> = match active_lang {
-        Some(lang) => container(
-            text(format!("[{lang}] \"El desierto no perdona a los indecisos.\""))
-                .size(18)
-                .color(theme::TEXT_PRIMARY),
-        )
-        .padding([8, 18])
-        .style(theme::player_overlay_style)
-        .into(),
-        None => Space::new().height(0).into(),
-    };
+    let status_text = state.notice.map(str::to_string).unwrap_or_else(|| {
+        if state.playing {
+            "Reproduciendo en mpv (control sincronizado vía IPC)".into()
+        } else {
+            "En pausa".into()
+        }
+    });
 
     let center_stage = column![
         Space::new().height(Length::Fill),
-        text(if state.playing { "Reproduciendo flujo de video..." } else { "En pausa" })
-            .size(16)
-            .color(theme::TEXT_MUTED),
+        text(status_text).size(16).color(theme::TEXT_MUTED),
         Space::new().height(Length::Fill),
-        caption,
     ]
     .width(Length::Fill)
     .height(Length::Fill)
@@ -80,7 +72,7 @@ pub fn view(services: &AppServices, state: PlayerViewState<'_>) -> Element<'stat
 
     let mut layout = column![top_bar, center_stage].spacing(12);
     if state.sub_menu_open {
-        layout = layout.push(subtitle_popover(&subs, state.active_sub));
+        layout = layout.push(subtitle_popover(state.subtitles, state.active_sub));
     }
     layout = layout.push(controls_bar(
         state.playing,

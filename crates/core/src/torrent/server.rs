@@ -1,21 +1,54 @@
 use std::future::Future;
+use std::io::SeekFrom;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
 use tokio::fs::File;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt, AsyncWriteExt, SeekFrom};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt};
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use tokio_util::io::ReaderStream;
+use tokio_util::sync::CancellationToken;
+use tower::limit::ConcurrencyLimitLayer;
+use tower_http::timeout::TimeoutLayer;
 
-use crate::torrent::range::{content_type_for, generate_session_token};
+use crate::torrent::range::{bearer_token, content_type_for, generate_session_token, verify_token};
 pub use crate::torrent::range::{RangeError, parse_byte_range};
 
-const MAX_HEADER_BYTES: usize = 8192;
+const MAX_CONCURRENT_STREAMS: usize = 16;
+const REQUEST_HEADER_TIMEOUT: Duration = Duration::from_secs(15);
+const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
-/// Hardened 127.0.0.1-only HTTP Range server gated by an ephemeral 32-char hex token.
+trait AsyncReadSeek: AsyncRead + AsyncSeek {}
+impl<T: AsyncRead + AsyncSeek> AsyncReadSeek for T {}
+
+type BoxReader = Pin<Box<dyn AsyncReadSeek + Send>>;
+type BoxReaderFuture = Pin<Box<dyn Future<Output = Result<BoxReader, String>> + Send>>;
+type ReaderFactory = dyn Fn() -> BoxReaderFuture + Send + Sync;
+
+struct ServerState {
+    token: String,
+    total_len: u64,
+    content_type: &'static str,
+    make_reader: Arc<ReaderFactory>,
+}
+
+/// Hardened `127.0.0.1` HTTP/1.1 Range server backed by `axum`, gated by a constant-time
+/// 32-char CSPRNG hex token (via `Authorization: Bearer <token>` or `/{token}/stream`).
 pub struct LocalStreamServer {
     url: String,
-    shutdown: Option<oneshot::Sender<()>>,
+    stream_url: String,
+    token: String,
+    cancel: CancellationToken,
+    task: JoinHandle<()>,
 }
 
 impl LocalStreamServer {
@@ -50,136 +83,100 @@ impl LocalStreamServer {
             .map_err(|e| format!("Failed to read listener addr: {e}"))?
             .port();
 
-        let token = generate_session_token();
+        let token = generate_session_token()?;
+        let stream_url = format!("http://127.0.0.1:{port}/stream");
         let url = format!("http://127.0.0.1:{port}/{token}/stream");
-        let (tx, mut rx) = oneshot::channel::<()>();
-        let factory = Arc::new(make_reader);
+        let make_reader: Arc<ReaderFactory> = Arc::new(move || {
+            let fut = make_reader();
+            Box::pin(async move { Ok(Box::pin(fut.await?) as BoxReader) })
+        });
+        let state = Arc::new(ServerState { token: token.clone(), total_len, content_type, make_reader });
 
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = &mut rx => break,
-                    accepted = listener.accept() => {
-                        if let Ok((stream, _)) = accepted {
-                            let expected = token.clone();
-                            let factory = Arc::clone(&factory);
-                            tokio::spawn(async move {
-                                let _ = handle_connection(
-                                    stream, &expected, total_len, content_type, &*factory,
-                                ).await;
-                            });
-                        }
-                    }
-                }
-            }
+        let app = Router::new()
+            .route("/stream", get(handle_bearer_stream))
+            .route("/{token}/stream", get(handle_path_stream))
+            .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, REQUEST_HEADER_TIMEOUT))
+            .layer(ConcurrencyLimitLayer::new(MAX_CONCURRENT_STREAMS))
+            .with_state(state);
+
+        let cancel = CancellationToken::new();
+        let shutdown_token = cancel.clone();
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown_token.cancelled_owned())
+                .await;
         });
 
-        Ok(Self { url, shutdown: Some(tx) })
+        Ok(Self { url, stream_url, token, cancel, task })
     }
 
-    pub fn url(&self) -> &str {
-        &self.url
-    }
+    pub fn url(&self) -> &str { &self.url }
+    pub fn stream_url(&self) -> &str { &self.stream_url }
+    pub fn auth_token(&self) -> &str { &self.token }
 }
 
 impl Drop for LocalStreamServer {
     fn drop(&mut self) {
-        if let Some(tx) = self.shutdown.take() {
-            let _ = tx.send(());
-        }
+        self.cancel.cancel();
+        self.task.abort();
     }
 }
 
-async fn write_error(stream: &mut TcpStream, status: &str, extra: &str) {
-    let resp = format!("HTTP/1.1 {status}\r\n{extra}Content-Length: 0\r\nConnection: close\r\n\r\n");
-    let _ = stream.write_all(resp.as_bytes()).await;
+async fn handle_bearer_stream(
+    method: Method,
+    headers: HeaderMap,
+    State(state): State<Arc<ServerState>>,
+) -> Response {
+    if !verify_token(&state.token, bearer_token(&headers)) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    serve_range_stream(method, &headers, &state).await
 }
 
-async fn read_request_head(stream: &mut TcpStream) -> std::io::Result<Option<String>> {
-    let mut buf = Vec::with_capacity(1024);
-    let mut chunk = [0u8; 512];
-    while buf.len() < MAX_HEADER_BYTES {
-        let n = stream.read(&mut chunk).await?;
-        if n == 0 {
-            return Ok(None);
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
+async fn handle_path_stream(
+    method: Method,
+    Path(path_token): Path<String>,
+    headers: HeaderMap,
+    State(state): State<Arc<ServerState>>,
+) -> Response {
+    if !verify_token(&state.token, Some(&path_token)) && !verify_token(&state.token, bearer_token(&headers)) {
+        return StatusCode::FORBIDDEN.into_response();
     }
-    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+    serve_range_stream(method, &headers, &state).await
 }
 
-async fn handle_connection<F, Fut, R>(
-    mut stream: TcpStream,
-    expected_token: &str,
-    total_len: u64,
-    content_type: &'static str,
-    make_reader: &F,
-) -> std::io::Result<()>
-where
-    F: Fn() -> Fut + Send + Sync,
-    Fut: Future<Output = Result<R, String>> + Send,
-    R: AsyncRead + AsyncSeek + Unpin + Send,
-{
-    let Some(req) = read_request_head(&mut stream).await? else { return Ok(()) };
-    let mut lines = req.lines();
-    let Some((method, path)) = lines.next().and_then(|l| {
-        let mut p = l.split_whitespace();
-        Some((p.next()?, p.next()?))
-    }) else {
-        write_error(&mut stream, "400 Bad Request", "").await;
-        return Ok(());
-    };
-
-    let is_head = method == "HEAD";
-    if method != "GET" && !is_head {
-        write_error(&mut stream, "405 Method Not Allowed", "").await;
-        return Ok(());
-    }
-    if path != format!("/{expected_token}/stream") {
-        let segs: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-        let status = if segs.len() == 2 && segs[1] == "stream" { "403 Forbidden" } else { "404 Not Found" };
-        write_error(&mut stream, status, "").await;
-        return Ok(());
-    }
-
-    let range_hdr = lines.find_map(|line| {
-        let (k, v) = line.split_once(':')?;
-        k.trim().eq_ignore_ascii_case("range").then(|| v.trim())
-    });
-
-    let (status, range_line, start, len) = match range_hdr {
-        Some(raw) => match parse_byte_range(raw, total_len) {
-            Ok((s, e)) => ("206 Partial Content", format!("Content-Range: bytes {s}-{e}/{total_len}\r\n"), s, e - s + 1),
-            Err(RangeError::Unsatisfiable) => {
-                write_error(&mut stream, "416 Range Not Satisfiable", &format!("Content-Range: bytes */{total_len}\r\n")).await;
-                return Ok(());
+async fn serve_range_stream(method: Method, headers: &HeaderMap, state: &ServerState) -> Response {
+    let (status, content_range, start, len) = match headers.get(header::RANGE) {
+        Some(raw_val) => {
+            let Ok(raw) = raw_val.to_str() else { return StatusCode::BAD_REQUEST.into_response() };
+            match parse_byte_range(raw, state.total_len) {
+                Ok((s, e)) => (StatusCode::PARTIAL_CONTENT, Some(format!("bytes {s}-{e}/{}", state.total_len)), s, e - s + 1),
+                Err(RangeError::Unsatisfiable) => {
+                    return (StatusCode::RANGE_NOT_SATISFIABLE, [(header::CONTENT_RANGE, format!("bytes */{}", state.total_len))]).into_response();
+                }
+                Err(RangeError::InvalidSyntax) => return StatusCode::BAD_REQUEST.into_response(),
             }
-            Err(RangeError::InvalidSyntax) => {
-                write_error(&mut stream, "400 Bad Request", "").await;
-                return Ok(());
-            }
-        },
-        None => ("200 OK", String::new(), 0, total_len),
+        }
+        None => (StatusCode::OK, None, 0, state.total_len),
     };
 
-    let hdr = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nAccept-Ranges: bytes\r\n{range_line}Content-Length: {len}\r\nConnection: close\r\n\r\n"
-    );
-    if is_head {
-        stream.write_all(hdr.as_bytes()).await?;
-        return Ok(());
-    }
-    let Ok(mut reader) = make_reader().await else {
-        write_error(&mut stream, "503 Service Unavailable", "").await;
-        return Ok(());
+    let body = if method == Method::HEAD || len == 0 {
+        Body::empty()
+    } else {
+        let Ok(mut reader) = (state.make_reader)().await else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+        if start > 0 && reader.seek(SeekFrom::Start(start)).await.is_err() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        Body::from_stream(ReaderStream::with_capacity(reader.take(len), STREAM_CHUNK_BYTES))
     };
-    if start > 0 {
-        reader.seek(SeekFrom::Start(start)).await?;
+
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, state.content_type)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, len.to_string());
+    if let Some(cr) = content_range {
+        builder = builder.header(header::CONTENT_RANGE, cr);
     }
-    stream.write_all(hdr.as_bytes()).await?;
-    tokio::io::copy(&mut reader.take(len), &mut stream).await?;
-    Ok(())
+    builder.body(body).unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }

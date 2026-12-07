@@ -13,92 +13,69 @@ use crate::views::search::SearchViewProps;
 
 impl OpenVaultApp {
     pub fn view(&self) -> Element<'_, Message> {
-        if self.screen == Screen::Player {
-            let movie = self.selected_movie_id.as_deref().and_then(|id| self.find_movie(id));
-            return views::player::view(
-                &self.services,
-                PlayerViewState {
-                    movie: movie.as_ref(),
-                    selected_quality_idx: self.selected_quality_idx,
-                    playing: self.player_playing,
-                    pos_secs: self.player_pos_secs,
-                    sub_menu_open: self.player_sub_menu_open,
-                    active_sub: self.player_active_sub.as_deref(),
-                    is_fullscreen: self.is_fullscreen,
-                },
-            );
+        if self.shell.screen() == Screen::Player {
+            let movie = self.catalog.selected_movie_id().and_then(|id| self.find_movie(id));
+            return views::player::view(PlayerViewState {
+                movie,
+                selected_quality_idx: self.catalog.selected_quality_idx(),
+                playing: self.playback.playing(),
+                pos_secs: self.playback.pos_secs(),
+                duration_secs: self.playback.duration_secs(),
+                sub_menu_open: self.playback.sub_menu_open(),
+                active_sub: self.playback.active_sub_id(),
+                subtitles: self.playback.subtitles(),
+                notice: self.playback.notice(),
+                is_fullscreen: self.shell.is_fullscreen(),
+            });
         }
 
-        let nav = sidebar::view(self.screen, self.sidebar_collapsed);
-        let content: Element<'_, Message> = match self.screen {
-            Screen::Home => {
-                let fallback = if !self.loading_catalog && self.live_movies.is_empty() {
-                    self.services.catalog.trending()
-                } else {
-                    Vec::new()
-                };
-                let trending = if self.live_movies.is_empty() {
-                    fallback.as_slice()
-                } else {
-                    self.live_movies.as_slice()
-                };
-                views::home::view(HomeViewProps {
-                    services: &self.services,
-                    featured: trending.first(),
-                    trending,
-                    top_rated: self.top_rated_movies.as_slice(),
-                    images: &self.images,
-                    search_query: &self.search_filter.query,
-                    loading_catalog: self.loading_catalog,
-                    catalog_notice: self.catalog_notice.as_deref(),
-                })
-            }
-            Screen::Search => {
-                let fallback = if self.has_live_search || self.loading_search {
-                    Vec::new()
-                } else {
-                    self.services.catalog.search(&self.search_filter)
-                };
-                let results = if self.has_live_search || self.loading_search {
-                    self.search_movies.as_slice()
-                } else {
-                    fallback.as_slice()
-                };
-                padded(views::search::view(SearchViewProps {
-                    results,
-                    images: &self.images,
-                    filter: &self.search_filter,
-                    loading: self.loading_search,
-                    loading_more: self.loading_more_search,
-                    can_load_more: self.has_live_search && !self.config.tmdb_api_key.trim().is_empty(),
-                }))
-            }
-            Screen::VhsShelf => {
-                padded(views::vhs_shelf::view(&self.services, &self.images, self.selected_vhs))
-            }
-            Screen::ContinueWatching => {
-                padded(views::continue_watching::view(&self.services, &self.live_movies, &self.images))
-            }
+        let nav = sidebar::view(self.shell.screen(), self.shell.sidebar_collapsed());
+        let content: Element<'_, Message> = match self.shell.screen() {
+            Screen::Home => views::home::view(HomeViewProps {
+                services: &self.services,
+                store: self.catalog.store(),
+                images: &self.images,
+                search_query: &self.catalog.filter().query,
+                loading_catalog: self.catalog.loading_catalog(),
+                catalog_notice: self.catalog.catalog_notice(),
+            }),
+            Screen::Search => padded(views::search::view(SearchViewProps {
+                store: self.catalog.store(),
+                images: &self.images,
+                filter: self.catalog.filter(),
+                loading: self.catalog.loading_search(),
+                loading_more: self.catalog.loading_more_search(),
+                can_load_more: self.catalog.has_live_search()
+                    && !self.config.tmdb_api_key.trim().is_empty(),
+            })),
+            Screen::VhsShelf => padded(views::vhs_shelf::view(
+                &self.services,
+                &self.images,
+                self.shell.selected_vhs(),
+            )),
+            Screen::ContinueWatching => padded(views::continue_watching::view(
+                &self.services,
+                self.catalog.store(),
+                &self.images,
+            )),
             Screen::Downloads => padded(views::downloads::view(
-                &self.live_downloads,
-                self.disk_usage_gb,
-                self.download_notice.as_deref(),
+                self.downloads.items(),
+                self.downloads.disk_usage_gb(),
+                self.downloads.notice(),
             )),
             Screen::Settings => {
-                padded(views::settings::view(&self.config, self.status_notice.as_deref()))
+                padded(views::settings::view(&self.config, self.shell.status_notice()))
             }
             Screen::Detail => {
-                let movie = self.selected_movie_id.as_deref().and_then(|id| self.find_movie(id));
-                let is_downloaded = movie.as_ref().is_some_and(|m| {
-                    self.download_manager.as_ref().is_some_and(|mgr| mgr.is_downloaded(&m.id))
-                });
+                let movie = self.catalog.selected_movie_id().and_then(|id| self.find_movie(id));
+                let is_downloaded = movie.is_some_and(|m| self.downloads.is_downloaded(&m.id));
                 views::detail::view(
                     &self.services,
-                    movie.as_ref(),
+                    movie,
                     &self.images,
-                    &self.detail_subtitles,
-                    self.selected_quality_idx,
-                    self.loading_detail,
+                    self.catalog.detail_subtitles(),
+                    self.catalog.selected_quality_idx(),
+                    self.catalog.loading_detail(),
                     is_downloaded,
                 )
             }

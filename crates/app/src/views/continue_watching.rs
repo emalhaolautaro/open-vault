@@ -1,12 +1,13 @@
 use iced::widget::{Space, button, column, container, image, row, text};
 use iced::{Alignment, Element, Length};
-use openvault_core::models::{Movie, WatchProgress};
+use openvault_core::models::WatchProgress;
 use openvault_core::services::AppServices;
 
 use crate::components::cards::{action_btn, progress_bar, progress_movie_card};
 use crate::components::icons::{Icon, icon};
 use crate::image_store::ImageStore;
 use crate::message::Message;
+use crate::movie_store::MovieStore;
 use crate::theme;
 
 const DEFAULT_PRIMARY: [u8; 3] = [34, 42, 62];
@@ -14,7 +15,7 @@ const DEFAULT_ACCENT: [u8; 3] = [245, 158, 11];
 
 pub fn view(
     services: &AppServices,
-    catalog: &[Movie],
+    store: &MovieStore,
     images: &ImageStore,
 ) -> Element<'static, Message> {
     let items = services.library.continue_watching();
@@ -59,7 +60,7 @@ pub fn view(
 
     let mut grid = row![].spacing(16);
     for item in rest {
-        let (primary, accent, poster) = movie_visuals(services, catalog, images, &item.movie_id);
+        let (primary, accent, poster) = movie_visuals(services, store, images, &item.movie_id);
         let remove_btn = button(icon(Icon::X, 13.0, theme::TEXT_SECONDARY))
             .padding(6)
             .style(theme::ghost_icon_button_style)
@@ -94,15 +95,13 @@ pub fn view(
 
 fn movie_visuals(
     services: &AppServices,
-    catalog: &[Movie],
+    store: &MovieStore,
     images: &ImageStore,
     movie_id: &str,
 ) -> ([u8; 3], [u8; 3], Option<image::Handle>) {
-    let movie = catalog
-        .iter()
-        .find(|m| m.id == movie_id)
-        .cloned()
-        .or_else(|| services.catalog.get_by_id(movie_id));
+    let movie = store
+        .get(movie_id)
+        .or_else(|| services.library.favorites().iter().find(|m| m.id == movie_id));
     movie
         .map(|m| {
             let poster = images.handle_for(m.poster_url.as_deref());

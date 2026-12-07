@@ -1,17 +1,18 @@
 use iced::widget::{button, column, container, pick_list, row, text, text_input};
 use iced::{Alignment, Element, Length};
-use openvault_core::models::{Movie, SearchFilter, SortOrder};
+use openvault_core::models::{SearchFilter, SortOrder};
 use openvault_core::providers::TMDB_GENRES;
 
 use crate::components::cards::movie_card;
 use crate::image_store::ImageStore;
 use crate::message::Message;
+use crate::movie_store::MovieStore;
 use crate::theme;
 
 const QUALITY_OPTIONS: [&str; 4] = ["Todas", "2160p", "1080p", "720p"];
 
 pub struct SearchViewProps<'a> {
-    pub results: &'a [Movie],
+    pub store: &'a MovieStore,
     pub images: &'a ImageStore,
     pub filter: &'a SearchFilter,
     pub loading: bool,
@@ -58,13 +59,14 @@ pub fn view(props: SearchViewProps<'_>) -> Element<'static, Message> {
 
     let filters = row![genre_picker, sort_picker, quality_picker].spacing(14).wrap();
 
+    let result_count = props.store.search_len();
     let results_label = if props.loading {
         "Buscando películas...".to_string()
     } else {
-        format!("{} resultados encontrados", props.results.len())
+        format!("{result_count} resultados encontrados")
     };
 
-    let grid_section: Element<'static, Message> = if props.loading && props.results.is_empty() {
+    let grid_section: Element<'static, Message> = if props.loading && result_count == 0 {
         container(
             text("Buscando películas...")
                 .size(14)
@@ -74,7 +76,7 @@ pub fn view(props: SearchViewProps<'_>) -> Element<'static, Message> {
         .padding(24)
         .style(theme::surface_clean_style)
         .into()
-    } else if props.results.is_empty() {
+    } else if result_count == 0 {
         container(
             text("No se encontraron películas con los filtros actuales.")
                 .size(14)
@@ -86,7 +88,7 @@ pub fn view(props: SearchViewProps<'_>) -> Element<'static, Message> {
         .into()
     } else {
         let mut grid = row![].spacing(16);
-        for movie in props.results {
+        for movie in props.store.search_results() {
             let poster = props.images.handle_for(movie.poster_url.as_deref());
             grid = grid.push(movie_card(movie, movie.primary_rgb, movie.accent_rgb, poster));
         }
@@ -102,7 +104,7 @@ pub fn view(props: SearchViewProps<'_>) -> Element<'static, Message> {
     ]
     .spacing(18);
 
-    if !props.results.is_empty() && props.can_load_more && !props.loading {
+    if result_count > 0 && props.can_load_more && !props.loading {
         let btn_label = if props.loading_more {
             "Cargando más..."
         } else {

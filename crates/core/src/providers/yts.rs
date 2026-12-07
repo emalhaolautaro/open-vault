@@ -1,5 +1,5 @@
 use crate::models::{Movie, SearchFilter, SortOrder, TorrentSource};
-use crate::providers::build_http_client;
+use crate::providers::{build_http_client, validate_https_public_url, validate_imdb_code};
 pub use crate::providers::yts_parse::{parse_movies_response, parse_sources_for_imdb};
 
 #[derive(Debug, Clone)]
@@ -10,11 +10,21 @@ pub struct YtsClient {
 
 impl YtsClient {
     pub fn new(base_url: impl Into<String>) -> Result<Self, String> {
-        Ok(Self::with_client(base_url, build_http_client()?))
+        let raw = base_url.into();
+        validate_https_public_url(&raw)?;
+        Ok(Self::with_client(raw, build_http_client()?))
+    }
+
+    pub fn new_checked(base_url: &str, client: reqwest::Client) -> Result<Self, String> {
+        validate_https_public_url(base_url)?;
+        Ok(Self::with_client(base_url, client))
     }
 
     pub fn with_client(base_url: impl Into<String>, client: reqwest::Client) -> Self {
-        Self { base_url: base_url.into().trim_end_matches('/').to_string(), client }
+        Self {
+            base_url: base_url.into().trim().trim_end_matches('/').to_string(),
+            client,
+        }
     }
 
     pub async fn fetch_movies(&self, filter: &SearchFilter, page: u32) -> Result<Vec<Movie>, String> {
@@ -51,11 +61,10 @@ impl YtsClient {
     }
 
     pub async fn fetch_sources_by_imdb(&self, imdb_code: &str) -> Result<Vec<TorrentSource>, String> {
-        let code = imdb_code.trim();
-        if code.is_empty() {
+        if imdb_code.trim().is_empty() {
             return Ok(Vec::new());
         }
-
+        let code = validate_imdb_code(imdb_code)?;
         let url = format!("{}/list_movies.json", self.base_url);
         let resp = self
             .client

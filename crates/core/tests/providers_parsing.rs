@@ -161,7 +161,7 @@ fn tmdb_parses_trending_and_discover_movie_list() {
     assert_eq!(first.genres, vec!["Ciencia Ficción", "Aventura", "Acción"]);
     assert_eq!(
         first.poster_url.as_deref(),
-        Some("https://image.tmdb.org/t/p/w500/duna_poster.jpg")
+        Some("https://image.tmdb.org/t/p/w342/duna_poster.jpg")
     );
     assert_eq!(
         first.backdrop_url.as_deref(),

@@ -1,4 +1,7 @@
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Component, Path};
+
+use crate::storage::SUBTITLES_DIR_NAME;
 
 pub const ALLOWED_VIDEO_EXTS: &[&str] = &["mp4", "mkv", "webm", "avi", "mov"];
 
@@ -24,6 +27,20 @@ pub fn is_allowed_video_file(name: &str) -> bool {
         })
 }
 
+/// Returns `true` iff `path` is a non-empty relative path of normal segments and never targets `.ov-subs`.
+pub fn is_safe_relative_torrent_path(path: &Path) -> bool {
+    let mut has_seg = false;
+    for comp in path.components() {
+        match comp {
+            Component::Normal(seg) if seg != OsStr::new(SUBTITLES_DIR_NAME) && !seg.is_empty() => {
+                has_seg = true;
+            }
+            _ => return false,
+        }
+    }
+    has_seg
+}
+
 /// Sanitizes a movie identifier to non-empty `[a-zA-Z0-9_-]` (max 64 chars),
 /// blocking path traversal (`..`, `/`, `\`).
 pub fn sanitize_movie_id(id: &str) -> Result<String, String> {
@@ -39,22 +56,28 @@ pub fn sanitize_movie_id(id: &str) -> Result<String, String> {
     Ok(id.to_string())
 }
 
-/// Safely deletes `<downloads_root>/<movie_id>` after sanitizing `movie_id` and
-/// verifying canonical path containment so `downloads_root` or outside paths
-/// can never be removed.
+/// Safely deletes `<downloads_root>/<movie_id>` after sanitizing `movie_id`, rejecting symlinks,
+/// and verifying canonical path containment so `downloads_root` or outside paths can never be removed.
 pub fn safe_delete_download_dir(downloads_root: &Path, movie_id: &str) -> Result<(), String> {
     let clean_id = sanitize_movie_id(movie_id)?;
+    if !downloads_root.exists() {
+        return Ok(());
+    }
     let canon_root = std::fs::canonicalize(downloads_root)
         .map_err(|e| format!("Failed to canonicalize downloads_root: {e}"))?;
     let target = canon_root.join(&clean_id);
 
-    if !target.exists() {
-        return Ok(());
+    let meta = match std::fs::symlink_metadata(&target) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Failed to inspect download directory: {e}")),
+    };
+    if meta.file_type().is_symlink() {
+        return Err("Refusing to delete symlinked download entry".to_string());
     }
 
     let canon_target = std::fs::canonicalize(&target)
         .map_err(|e| format!("Failed to canonicalize target directory: {e}"))?;
-
     if !canon_target.starts_with(&canon_root) || canon_target == canon_root {
         return Err("Refusing to delete path outside downloads_root".to_string());
     }

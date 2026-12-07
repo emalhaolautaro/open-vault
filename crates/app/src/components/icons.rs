@@ -1,11 +1,14 @@
+use std::sync::LazyLock;
+
 use iced::widget::svg;
 use iced::{Color, Element, Length, Theme};
 
 use crate::message::Message;
 
 #[derive(Debug, Clone, Copy)]
+#[repr(usize)]
 pub enum Icon {
-    Home,
+    Home = 0,
     Search,
     Film,
     History,
@@ -23,6 +26,31 @@ pub enum Icon {
     Maximize,
     Minimize,
 }
+
+const ICON_COUNT: usize = 17;
+
+const ALL_ICONS: [Icon; ICON_COUNT] = [
+    Icon::Home,
+    Icon::Search,
+    Icon::Film,
+    Icon::History,
+    Icon::Download,
+    Icon::Settings,
+    Icon::PanelLeftClose,
+    Icon::PanelLeftOpen,
+    Icon::Play,
+    Icon::Pause,
+    Icon::Heart,
+    Icon::ArrowLeft,
+    Icon::Subtitles,
+    Icon::Trash2,
+    Icon::X,
+    Icon::Maximize,
+    Icon::Minimize,
+];
+
+static ICON_HANDLES: LazyLock<[svg::Handle; ICON_COUNT]> =
+    LazyLock::new(|| ALL_ICONS.map(|kind| svg::Handle::from_memory(kind.bytes())));
 
 impl Icon {
     const fn bytes(self) -> &'static [u8] {
@@ -49,7 +77,7 @@ impl Icon {
 }
 
 pub fn icon(kind: Icon, size: f32, color: Color) -> Element<'static, Message> {
-    let handle = svg::Handle::from_memory(kind.bytes());
+    let handle = ICON_HANDLES[kind as usize].clone();
 
     svg(handle)
         .width(Length::Fixed(size))

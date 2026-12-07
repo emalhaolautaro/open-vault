@@ -1,10 +1,14 @@
 use std::sync::Arc;
 
+use bytes::Bytes;
 use openvault_core::models::{DownloadItem, Movie, SortOrder, SubtitleTrack};
 use openvault_core::torrent::DownloadManager;
 
 use crate::screen::Screen;
 use crate::tasks_stream::StreamStartedPayload;
+
+pub type PalettePair = ([u8; 3], [u8; 3]);
+pub type LoadedImage = (Bytes, Option<PalettePair>);
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -31,6 +35,7 @@ pub enum Message {
     PlayerSeekRelative(i64),
     PlayerToggleSubMenu,
     PlayerSelectSub(Option<String>),
+    PlayerControlDone(Result<(), String>),
     CatalogUrlChanged(String),
     SubtitlesUrlChanged(String),
     TmdbKeyChanged(String),
@@ -52,7 +57,7 @@ pub enum Message {
     MpvProgress(Option<(u64, u64)>),
     ImageLoaded {
         url: String,
-        bytes: Result<Vec<u8>, String>,
+        result: Result<LoadedImage, String>,
         is_vhs: bool,
         movie_id: Option<String>,
     },

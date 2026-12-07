@@ -100,7 +100,7 @@ fn list_item_to_movie(item: TmdbListItem) -> Movie {
         synopsis: item.overview,
         accent_rgb: DEFAULT_ACCENT_RGB,
         primary_rgb: DEFAULT_PRIMARY_RGB,
-        poster_url: non_empty(item.poster_path).map(|p| format!("{TMDB_IMAGE_BASE_URL}/w500{p}")),
+        poster_url: non_empty(item.poster_path).map(|p| format!("{TMDB_IMAGE_BASE_URL}/w342{p}")),
         backdrop_url: non_empty(item.backdrop_path).map(|b| format!("{TMDB_IMAGE_BASE_URL}/w1280{b}")),
         logo_url: None,
         sources: Vec::new(),

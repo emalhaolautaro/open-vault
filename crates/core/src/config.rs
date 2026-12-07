@@ -1,4 +1,4 @@
-use crate::storage::{FileSecretStore, SecretStore, app_config_dir};
+use crate::storage::{FileSecretStore, SecretStore, app_config_dir, atomic_write};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -60,11 +60,8 @@ impl AppConfig {
 
     pub fn save(&self) -> Result<(), String> {
         let path = Self::config_path().ok_or_else(|| "No config directory found".to_string())?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(path, json).map_err(|e| e.to_string())?;
+        let json = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        atomic_write(&path, &json, false)?;
 
         if let Some(store) = FileSecretStore::default_store() {
             if self.tmdb_api_key.trim().is_empty() {

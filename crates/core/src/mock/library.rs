@@ -19,8 +19,8 @@ impl Default for MockLibraryStore {
 }
 
 impl LibraryStore for MockLibraryStore {
-    fn favorites(&self) -> Vec<Movie> {
-        self.favorites.clone()
+    fn favorites(&self) -> &[Movie] {
+        &self.favorites
     }
 
     fn is_favorite(&self, movie_id: &str) -> bool {
@@ -49,8 +49,8 @@ impl LibraryStore for MockLibraryStore {
         }
     }
 
-    fn continue_watching(&self) -> Vec<WatchProgress> {
-        self.progress.clone()
+    fn continue_watching(&self) -> &[WatchProgress] {
+        &self.progress
     }
 
     fn upsert_progress(&mut self, progress: WatchProgress) {

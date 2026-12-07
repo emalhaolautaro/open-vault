@@ -1,10 +1,12 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
 use crate::cache::remove_vhs_files;
 use crate::models::{Movie, WatchProgress};
 use crate::ports::LibraryStore;
-use crate::storage::{app_config_dir, vhs_cache_dir};
-use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::{Path, PathBuf};
+use crate::storage::{app_config_dir, atomic_write, vhs_cache_dir};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct LibrarySnapshot {
@@ -18,6 +20,7 @@ pub struct JsonLibraryStore {
     path: PathBuf,
     vhs_dir: Option<PathBuf>,
     data: LibrarySnapshot,
+    dirty: bool,
 }
 
 impl JsonLibraryStore {
@@ -46,22 +49,29 @@ impl JsonLibraryStore {
             .ok()
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
-        Self { path, vhs_dir, data }
+        Self { path, vhs_dir, data, dirty: false }
     }
 
-    fn persist(&self) {
-        if let Some(parent) = self.path.parent() {
-            let _ = fs::create_dir_all(parent);
+    fn persist(&mut self) {
+        if let Ok(json) = serde_json::to_vec_pretty(&self.data)
+            && atomic_write(&self.path, &json, false).is_ok()
+        {
+            self.dirty = false;
         }
-        if let Ok(json) = serde_json::to_string_pretty(&self.data) {
-            let _ = fs::write(&self.path, json);
+    }
+}
+
+impl Drop for JsonLibraryStore {
+    fn drop(&mut self) {
+        if self.dirty {
+            self.persist();
         }
     }
 }
 
 impl LibraryStore for JsonLibraryStore {
-    fn favorites(&self) -> Vec<Movie> {
-        self.data.favorites.clone()
+    fn favorites(&self) -> &[Movie] {
+        &self.data.favorites
     }
 
     fn is_favorite(&self, movie_id: &str) -> bool {
@@ -83,12 +93,7 @@ impl LibraryStore for JsonLibraryStore {
         }
     }
 
-    fn update_favorite_palette(
-        &mut self,
-        movie_id: &str,
-        primary_rgb: [u8; 3],
-        accent_rgb: [u8; 3],
-    ) {
+    fn update_favorite_palette(&mut self, movie_id: &str, primary_rgb: [u8; 3], accent_rgb: [u8; 3]) {
         if let Some(movie) = self.data.favorites.iter_mut().find(|m| m.id == movie_id) {
             movie.primary_rgb = primary_rgb;
             movie.accent_rgb = accent_rgb;
@@ -96,14 +101,25 @@ impl LibraryStore for JsonLibraryStore {
         }
     }
 
-    fn continue_watching(&self) -> Vec<WatchProgress> {
-        self.data.continue_watching.clone()
+    fn continue_watching(&self) -> &[WatchProgress] {
+        &self.data.continue_watching
     }
 
     fn upsert_progress(&mut self, progress: WatchProgress) {
+        self.upsert_progress_in_memory(progress);
+        self.persist();
+    }
+
+    fn upsert_progress_in_memory(&mut self, progress: WatchProgress) {
         self.data.continue_watching.retain(|p| p.movie_id != progress.movie_id);
         self.data.continue_watching.insert(0, progress);
-        self.persist();
+        self.dirty = true;
+    }
+
+    fn flush(&mut self) {
+        if self.dirty {
+            self.persist();
+        }
     }
 
     fn remove_progress(&mut self, movie_id: &str) {
@@ -114,5 +130,55 @@ impl LibraryStore for JsonLibraryStore {
     fn clear_history(&mut self) {
         self.data.continue_watching.clear();
         self.persist();
+    }
+}
+
+/// Clean empty in-memory fallback store used if no user config directory exists.
+#[derive(Default)]
+pub struct InMemoryLibraryStore {
+    data: LibrarySnapshot,
+}
+
+impl LibraryStore for InMemoryLibraryStore {
+    fn favorites(&self) -> &[Movie] {
+        &self.data.favorites
+    }
+
+    fn is_favorite(&self, movie_id: &str) -> bool {
+        self.data.favorites.iter().any(|m| m.id == movie_id)
+    }
+
+    fn toggle_favorite(&mut self, movie: Movie) -> bool {
+        if let Some(pos) = self.data.favorites.iter().position(|m| m.id == movie.id) {
+            self.data.favorites.remove(pos);
+            false
+        } else {
+            self.data.favorites.push(movie);
+            true
+        }
+    }
+
+    fn update_favorite_palette(&mut self, movie_id: &str, primary_rgb: [u8; 3], accent_rgb: [u8; 3]) {
+        if let Some(movie) = self.data.favorites.iter_mut().find(|m| m.id == movie_id) {
+            movie.primary_rgb = primary_rgb;
+            movie.accent_rgb = accent_rgb;
+        }
+    }
+
+    fn continue_watching(&self) -> &[WatchProgress] {
+        &self.data.continue_watching
+    }
+
+    fn upsert_progress(&mut self, progress: WatchProgress) {
+        self.data.continue_watching.retain(|p| p.movie_id != progress.movie_id);
+        self.data.continue_watching.insert(0, progress);
+    }
+
+    fn remove_progress(&mut self, movie_id: &str) {
+        self.data.continue_watching.retain(|p| p.movie_id != movie_id);
+    }
+
+    fn clear_history(&mut self) {
+        self.data.continue_watching.clear();
     }
 }
