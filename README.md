@@ -108,7 +108,8 @@ cargo audit
 - [ ] **Local `.srt` loading** (file picker / drag & drop).
 
 ### Phase 4 — Embedded Player, Polish, Custom Identity & Packaging
-- [ ] **Embedded in-app video player:** Render video playback directly inside the ØPΞN VΛULT window (instead of launching a separate external player window), with integrated cinema overlay controls, scrubber, and subtitle switcher.
+- [ ] **Embedded GPU-accelerated in-app video player:** Render video directly inside the ØPΞN VΛULT window using **hardware GPU decoding + zero-copy rendering** (VA-API / NVDEC / VideoToolbox / D3D11VA via `libmpv` render API / `wgpu` — never CPU `videoconvert` or blocking UI loops), with auto-hiding cinema controls.
+- [ ] **Unified subtitle selector (`.mkv` embedded + `.srt` external):** Expose **all** available subtitle tracks in a single dropdown — prioritizing **embedded `.mkv` tracks first** (exact sync) followed by **all downloaded `.srt` tracks** for maximum variety, with clean toggle on/off and zero duplicate rendering.
 - [ ] **Full in-app player keyboard shortcuts** (`Space`, `←/→`, `↑/↓` volume, `M` mute, `F`/`F11`, `Esc`).
 - [ ] **Custom-designed SVG icon set** replacing Lucide.
 - [ ] **Native OS keyring (`KeyringSecretStore`)** for Linux, Windows, and macOS (ready for paid providers).

@@ -145,6 +145,14 @@ sequenceDiagram
 
 ## 5. Guide for Upcoming Changes (Embedded Video Player)
 
-The refactor specifically prepares **ØPΞN VΛULT** for rendering video directly inside the Iced window:
-- Implement `VideoBackend` (`crates/core/src/ports.rs`) for an embedded decoder/renderer (e.g., `libmpv2` or `GStreamer` rendering frames into an Iced `wgpu` texture / `shader` widget).
-- `PlaybackState` (`crates/app/src/app_player.rs`) and `views/player.rs` already operate solely through `Arc<dyn VideoBackend>` (play/pause, relative seek, subtitle track selection, progress polling, and lifecycle cleanup) — swapping `MpvVideoBackend` for an embedded backend requires zero changes to catalog, downloads, subtitles, or library persistence.
+The refactor specifically prepares **ØPΞN VΛULT** for rendering video directly inside the Iced window, subject to two strict non-negotiable requirements learned from 4K 10-bit HEVC testing:
+
+1. **Mandatory GPU Hardware Decoding & Zero-Copy Rendering:**
+   - **Do NOT** use CPU `videoconvert`/`videoscale` pipelines or per-frame RAM copies on the UI thread (e.g., `gstreamer_iced`'s software `AppSink` + blocking UI loop freezes 4K 10-bit HEVC playback).
+   - Any embedded `VideoBackend` implementation (`crates/core/src/ports.rs`) MUST decode via GPU hardware acceleration (VA-API / NVDEC / VideoToolbox / D3D11VA — e.g., `libmpv` OpenGL/Vulkan render API into a `wgpu` texture) with zero blocking calls on Iced's UI thread.
+2. **Unified Subtitle Selector (Embedded `.mkv` First, External `.srt` Second, All Available):**
+   - The player dropdown must expose **every** available track with its source clearly labeled, ordered by:
+     1. **Embedded container tracks (`.mkv`) first** (frame-accurate sync guaranteed), prioritizing Spanish → English → remaining languages.
+     2. **External `.ov-subs/*.srt` tracks second** (all downloaded languages from `yts-subs.com` / `OpenSubtitles`), so the user can compare quality and pick the best translation.
+     3. **Off ("Desactivados")** disabling both internal and external tracks cleanly (never rendering duplicate captions).
+- `PlaybackState` (`crates/app/src/app_player.rs`) and `views/player.rs` already operate solely through `Arc<dyn VideoBackend>` (play/pause, relative seek, subtitle track selection, progress polling, and lifecycle cleanup) — swapping `MpvVideoBackend` for a GPU-accelerated embedded backend requires zero changes to catalog, downloads, subtitles, or library persistence.
